@@ -1,6 +1,6 @@
 -- 04 TIMING RUNTIME, PROJECTILE TTC, 3D HITBOX ENGINE & LIVE NOTIFICATIONS
 -- Smart ping-compensated Auto Parry runtime for Eldforge.
-do
+do (function()
 	local S, PE = ClientCtx.S, ClientCtx.PE
 	local isAliveEpoch, regConn, regCleanup, spawnLoop =
 		ClientCtx.isAliveEpoch, ClientCtx.regConn, ClientCtx.regCleanup, ClientCtx.spawnLoop
@@ -3588,4 +3588,4 @@ do
 		PE.flushCalibrations(false)
 		task.wait(0.12)
 	end)
-end
+end)() end

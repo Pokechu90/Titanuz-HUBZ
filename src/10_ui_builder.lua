@@ -693,6 +693,13 @@ do
         })
         ClientCtx.Toggles.AutoAcceptPromo = tgAutoPromo
 
+        local tgAutoSpawn = gbRight:AddToggle("AutoSetSpawn", {
+            Text = "Auto Nearest Spawn", Default = S.quests.autoSetSpawn ~= false,
+            Tooltip = "Auto-binds Hearthvale or Elderbough spawn point to whichever village is closest to your active quest/hunt",
+            Callback = function(v) S.quests.autoSetSpawn = v end,
+        })
+        ClientCtx.Toggles.AutoSetSpawn = tgAutoSpawn
+
         local depGuild = gbRight:AddDependencyBox()
         depGuild:SetupDependencies({ { tgGuildHunts, true } })
         depGuild:AddDropdown("PreferHuntType", {
@@ -804,6 +811,17 @@ do
             Callback = function(v) S.fish.locationMode = v end,
         })
         ui.lblFishStats = gbRight:AddLabel("Fish: Idle | Catches: 0", true)
+        gbRight:AddDivider()
+        gbRight:AddButton({
+            Text = "Open Craft HUD (Remote)",
+            Tooltip = "Toggle native Crafting UI from anywhere to view recipes & materials",
+            Func = function() ClientCtx.openCraftHud() end,
+        })
+        gbRight:AddButton({
+            Text = "Open Smelt HUD (Remote)",
+            Tooltip = "Toggle native Smelting UI from anywhere (view ores/bars; smelting requires furnace range)",
+            Func = function() ClientCtx.openSmeltHud() end,
+        })
     end
 
     -- ========================================================================

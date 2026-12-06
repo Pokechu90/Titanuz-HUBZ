@@ -1,6 +1,6 @@
 -- 03 ANIMATION CATALOG & TELEMETRY
 -- Structured event logging and JSON export helpers.
-do
+do (function()
 	local S = ClientCtx.S
 	local PE = {
 		animDb = {},
@@ -2000,4 +2000,4 @@ do
 	ClientCtx.regCleanup(function()
 		PE.flushCalibrations(true)
 	end)
-end
+end)() end

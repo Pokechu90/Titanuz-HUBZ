@@ -229,7 +229,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "1.1",
+    Version       = "1.2",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -343,7 +343,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "1.1",
+    version = "1.2",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -455,6 +455,7 @@ local S = {
         fallbackGuildLvl  = true,
         autoGuildBoard    = false,
         autoAcceptPromo   = true,
+        autoSetSpawn      = true,
         preferHuntType    = "All Available", -- All Available | Non-Boss Only | Boss Only
         preferHuntTarget  = "Auto (Easiest)",
         autoBossBounty    = false,
@@ -675,8 +676,9 @@ local ELD = {
         { id = "Werebear",       name = "Werebear (WB)",      level = 50, zone = "Fangwood",      x = 1915,  z = 1475 },
         { id = "Dragon",         name = "Magma Dragon (WB)",  level = 50, zone = "Viperstone",    x = -420,  z = 850 },
         { id = "Golem",          name = "Colossus (WB)",      level = 50, zone = "Gloomfen",      x = -1116, z = -1268 },
-        { id = "Skeleton King",  name = "Skeleton King (WB)", level = 50, zone = "Bonegrave",     x = -1015, z = -1790 },
-        { id = "Shellbreaker",   name = "Shellbreaker",       level = 50, zone = "HydraLair" },
+        { id = "Skeleton King",   name = "Skeleton King (WB)", level = 50, zone = "Bonegrave",     x = -1015, z = -1790 },
+        { id = "Shellbreaker",    name = "Shellbreaker",       level = 50, zone = "HydraLair" },
+        { id = "BeastforgeTitan", name = "Beastforge Titan",   level = 50, zone = "Hearthvale",    x = 2075,  z = 180 },
     },
     PLACES = {
         { name = "Hearthvale",           x = 1800,  z = 200 },
@@ -697,6 +699,7 @@ local ELD = {
         { name = "Bonegrave Tunnel",     x = -980,  z = -1590 },
         { name = "Varn Estate",          x = 2790,  z = 95 },
         { name = "Cloud Sea",            x = 2940,  z = 180 },
+        { name = "Beastforge Arena",     x = 2075,  z = 180 },
     },
     SERVICES = {
         { name = "Adventurers' Guild",    x = 1650,  z = 345 },
@@ -726,7 +729,7 @@ local ELD = {
         "Mosquito", "Mantis", "Lizard", "King Kong", "Bog Toad", "Marsh Croc",
         "Spider", "Elite Spider",
         "Deer", "Boss Goblin", "Mossback", "Mutant Bear", "Greyhowl",
-        "Centipede Boss", "Bloodmother", "Snake", "Werebear", "Dragon", "Golem", "Skeleton King", "Shellbreaker",
+        "Centipede Boss", "Bloodmother", "Snake", "Werebear", "Dragon", "Golem", "Skeleton King", "Shellbreaker", "Beastforge Titan",
     },
 }
 
@@ -850,6 +853,8 @@ for _, name in ipairs(ELD.MOB_NAMES or {}) do
     if key then mobTypeAliases[key] = key end
 end
 mobTypeAliases["mireape"] = "kingkong"
+mobTypeAliases["wanderingcolossus"] = "golem"
+mobTypeAliases["colossus"] = "golem"
 for _, boss in ipairs(ELD.BOSSES or {}) do
     local key, label = normalizeMobType(boss.id), normalizeMobType(boss.name)
     local plainLabel = type(boss.name) == "string" and normalizeMobType(boss.name:gsub("%s*%(%s*WB%s*%)%s*$", "")) or nil
@@ -866,10 +871,12 @@ local function matchesMobType(mob, wanted)
     local expected = normalizeMobType(wanted)
     if not expected then return false end
     expected = mobTypeAliases[expected] or expected
-    -- A named boss overrides a generic family/type or a misleading plate label.
+    -- A named boss overrides a generic family/type, but still falls through to MobType if unaliased.
     for _, attribute in ipairs({ "AddonBossName", "SideBoss" }) do
         local identity = normalizeMobType(mob:GetAttribute(attribute))
-        if identity then return (mobTypeAliases[identity] or identity) == expected end
+        if identity and (mobTypeAliases[identity] or identity) == expected then
+            return true
+        end
     end
     -- Replicated species IDs win over decorative model/plate names.
     for _, attribute in ipairs({ "MobType", "NPCType", "NPCFamily" }) do
@@ -2327,7 +2334,8 @@ do
             if lastEv and (now - lastEv.at) < 1.2 then
                 if dist > lastEv.dist then lastEv.dist = dist end
                 local qState = ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.quarantineState
-                if qState == "DEGRADED" then
+                local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+                if qState == "DEGRADED" and not closureOk then
                     ClientCtx.stopAutomatedMovement("GUARD_DEGRADED", {
                         classification = cls,
                         dist = dist,
@@ -2351,7 +2359,8 @@ do
             medCount = medCount + 1
             corrEvents = fresh
             local qState = ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.quarantineState
-            if largeCount >= 3 or medCount >= 5 or qState == "DEGRADED" then
+            local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+            if largeCount >= 3 or medCount >= 5 or (qState == "DEGRADED" and not closureOk) then
                 ClientCtx.stopAutomatedMovement("REPEATED_CORRECTIONS", {
                     classification = cls,
                     dist = dist,

@@ -229,7 +229,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "1.1",
+    Version       = "1.2",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -343,7 +343,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "1.1",
+    version = "1.2",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -455,6 +455,7 @@ local S = {
         fallbackGuildLvl  = true,
         autoGuildBoard    = false,
         autoAcceptPromo   = true,
+        autoSetSpawn      = true,
         preferHuntType    = "All Available", -- All Available | Non-Boss Only | Boss Only
         preferHuntTarget  = "Auto (Easiest)",
         autoBossBounty    = false,
@@ -675,8 +676,9 @@ local ELD = {
         { id = "Werebear",       name = "Werebear (WB)",      level = 50, zone = "Fangwood",      x = 1915,  z = 1475 },
         { id = "Dragon",         name = "Magma Dragon (WB)",  level = 50, zone = "Viperstone",    x = -420,  z = 850 },
         { id = "Golem",          name = "Colossus (WB)",      level = 50, zone = "Gloomfen",      x = -1116, z = -1268 },
-        { id = "Skeleton King",  name = "Skeleton King (WB)", level = 50, zone = "Bonegrave",     x = -1015, z = -1790 },
-        { id = "Shellbreaker",   name = "Shellbreaker",       level = 50, zone = "HydraLair" },
+        { id = "Skeleton King",   name = "Skeleton King (WB)", level = 50, zone = "Bonegrave",     x = -1015, z = -1790 },
+        { id = "Shellbreaker",    name = "Shellbreaker",       level = 50, zone = "HydraLair" },
+        { id = "BeastforgeTitan", name = "Beastforge Titan",   level = 50, zone = "Hearthvale",    x = 2075,  z = 180 },
     },
     PLACES = {
         { name = "Hearthvale",           x = 1800,  z = 200 },
@@ -697,6 +699,7 @@ local ELD = {
         { name = "Bonegrave Tunnel",     x = -980,  z = -1590 },
         { name = "Varn Estate",          x = 2790,  z = 95 },
         { name = "Cloud Sea",            x = 2940,  z = 180 },
+        { name = "Beastforge Arena",     x = 2075,  z = 180 },
     },
     SERVICES = {
         { name = "Adventurers' Guild",    x = 1650,  z = 345 },
@@ -726,7 +729,7 @@ local ELD = {
         "Mosquito", "Mantis", "Lizard", "King Kong", "Bog Toad", "Marsh Croc",
         "Spider", "Elite Spider",
         "Deer", "Boss Goblin", "Mossback", "Mutant Bear", "Greyhowl",
-        "Centipede Boss", "Bloodmother", "Snake", "Werebear", "Dragon", "Golem", "Skeleton King", "Shellbreaker",
+        "Centipede Boss", "Bloodmother", "Snake", "Werebear", "Dragon", "Golem", "Skeleton King", "Shellbreaker", "Beastforge Titan",
     },
 }
 
@@ -850,6 +853,8 @@ for _, name in ipairs(ELD.MOB_NAMES or {}) do
     if key then mobTypeAliases[key] = key end
 end
 mobTypeAliases["mireape"] = "kingkong"
+mobTypeAliases["wanderingcolossus"] = "golem"
+mobTypeAliases["colossus"] = "golem"
 for _, boss in ipairs(ELD.BOSSES or {}) do
     local key, label = normalizeMobType(boss.id), normalizeMobType(boss.name)
     local plainLabel = type(boss.name) == "string" and normalizeMobType(boss.name:gsub("%s*%(%s*WB%s*%)%s*$", "")) or nil
@@ -866,10 +871,12 @@ local function matchesMobType(mob, wanted)
     local expected = normalizeMobType(wanted)
     if not expected then return false end
     expected = mobTypeAliases[expected] or expected
-    -- A named boss overrides a generic family/type or a misleading plate label.
+    -- A named boss overrides a generic family/type, but still falls through to MobType if unaliased.
     for _, attribute in ipairs({ "AddonBossName", "SideBoss" }) do
         local identity = normalizeMobType(mob:GetAttribute(attribute))
-        if identity then return (mobTypeAliases[identity] or identity) == expected end
+        if identity and (mobTypeAliases[identity] or identity) == expected then
+            return true
+        end
     end
     -- Replicated species IDs win over decorative model/plate names.
     for _, attribute in ipairs({ "MobType", "NPCType", "NPCFamily" }) do
@@ -2327,7 +2334,8 @@ do
             if lastEv and (now - lastEv.at) < 1.2 then
                 if dist > lastEv.dist then lastEv.dist = dist end
                 local qState = ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.quarantineState
-                if qState == "DEGRADED" then
+                local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+                if qState == "DEGRADED" and not closureOk then
                     ClientCtx.stopAutomatedMovement("GUARD_DEGRADED", {
                         classification = cls,
                         dist = dist,
@@ -2351,7 +2359,8 @@ do
             medCount = medCount + 1
             corrEvents = fresh
             local qState = ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.quarantineState
-            if largeCount >= 3 or medCount >= 5 or qState == "DEGRADED" then
+            local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+            if largeCount >= 3 or medCount >= 5 or (qState == "DEGRADED" and not closureOk) then
                 ClientCtx.stopAutomatedMovement("REPEATED_CORRECTIONS", {
                     classification = cls,
                     dist = dist,
@@ -2405,7 +2414,7 @@ ClientCtx.triggerPrompt  = triggerPrompt
 -- ============================================================================
 -- FLUFFY — 02 ACTION LOOP, TARGETING & SKILLS
 -- ============================================================================
-do
+do (function()
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -2901,10 +2910,10 @@ do
                 local dtL = math.clamp(nowT - _smoothLookAt, 0, 0.15)
                 local dot = math.clamp(_smoothFlatLook:Dot(rawFlatLook), -1, 1)
                 local angle = math.acos(dot)
-                -- Track normal turns immediately; only curve around at 720 deg/s on sudden >125-deg flips
+                -- Track turns immediately; only curve around rapidly (1440 deg/s) on sudden >145-deg flips
                 -- so the character sticks tightly behind the mob without cutting straight through its body.
-                if angle > math.rad(125) then
-                    local maxStep = math.rad(720) * dtL
+                if angle > math.rad(145) then
+                    local maxStep = math.rad(1440) * dtL
                     if angle > maxStep then
                         local t = maxStep / angle
                         local blended = _smoothFlatLook:Lerp(rawFlatLook, t)
@@ -3392,7 +3401,8 @@ do
         end
         movement.recentCorrections = recent
 
-        local isDegraded = (qState == "DEGRADED") or (ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.active == true and qReady == false)
+        local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+        local isDegraded = (not closureOk) and ((qState == "DEGRADED") or (ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.active == true and qReady == false))
         if sharedAction == "STOP" or isDegraded or largeCount >= 3 or mediumCount >= 5 then
             local detail = ("%.1f studs [%s] (%d large / %d medium in 15s%s)"):format(
                 displacement, category, largeCount, mediumCount, isDegraded and ", guard DEGRADED" or "")
@@ -3483,12 +3493,35 @@ do
         end
     end
 
+    local _mobileFallbackNotified = false
     local function armCombatMovementGuard()
             CombatState.movement.guardUntil = os.clock() + 10
             if ClientCtx.MovementCallbackStats and not ClientCtx.MovementCallbackStats.ready then reportGuardReady=false end
             if not reportGuardReady then
-                reportGuardReady = type(ClientCtx.ensureNamecallHook) == "function" and ClientCtx.ensureNamecallHook()
+                reportGuardReady = type(ClientCtx.ensureNamecallHook) == "function" and ClientCtx.ensureNamecallHook(true)
                 if not reportGuardReady then
+                    -- If closure hooks are already installed (common on Delta Android where getconnections
+                    -- misses some RunService callbacks), continue safely using closure guard instead of killing toggles.
+                    local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+                    if closureOk then
+                        reportGuardReady = true
+                        if not _mobileFallbackNotified then
+                            _mobileFallbackNotified = true
+                            notify("Mobile Compatibility", "Closure guard active (callback quarantine partial) — Auto Farm allowed.", 4)
+                        end
+                        return true
+                    end
+                    -- Lite executors without getconnections/hookfunction: fall back cleanly to Grounded mode.
+                    local cbSup = ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.supported
+                    if cbSup == false or type(getconnections) ~= "function" or type(hookfunction) ~= "function" then
+                        if S.ui then S.ui.groundedMovement = true end
+                        reportGuardReady = type(ClientCtx.ensureNamecallHook) == "function" and ClientCtx.ensureNamecallHook() or true
+                        if not _mobileFallbackNotified then
+                            _mobileFallbackNotified = true
+                            notify("Mobile Compatibility", "Executor lacks guard hooks — switched to Grounded mode so Auto Farm stays active.", 5)
+                        end
+                        return true
+                    end
                     stopCombatAndFarmSafely("GUARD_UNAVAILABLE", "movement report guard could not be installed")
                     return false
                 end
@@ -3649,12 +3682,12 @@ do
         hrp.AssemblyAngularVelocity = Vector3.zero
 
         -- Combat always uses bounded steps, even if the general instant-travel option is enabled.
-        local speed = math.min(math.clamp(tonumber(S.ui.glideSpeed) or 145, 5, 380),
-            math.clamp(tonumber(S.player.flySpeed) or 80, 5, 350))
-        if S.farm.movementGuard and not hoverMode then
-            -- Keep Behind/Stand Front fast enough to stay tightly behind lunging mobs/bosses
-            -- while staying below extreme teleport-spike velocities.
-            speed = math.min(speed, 70)
+        local speed = math.clamp(tonumber(S.ui.glideSpeed) or 145, 5, 380)
+        if hoverMode then
+            speed = math.min(speed, math.clamp(tonumber(S.player.flySpeed) or 80, 5, 350))
+        elseif S.farm.movementGuard then
+            -- Fast enough to stick tightly behind lunging/turning mobs & bosses without teleport spikes.
+            speed = math.min(speed, 115)
         end
         if CombatState.movement.speedCap then
             local lastCorrAt = CombatState.movement.lastCorrectionAt or 0
@@ -3664,16 +3697,33 @@ do
                 speed = math.min(speed, CombatState.movement.speedCap)
             end
         end
+        -- Velocity feedforward: lead moving targets slightly so Behind stays locked to their back instead of trailing.
+        local targetVelFlat = Vector3.zero
+        local holdMob = CombatState.holdTarget
+        if holdMob and not hoverMode then
+            local mRoot = holdMob:FindFirstChild("HumanoidRootPart") or holdMob.PrimaryPart
+            if mRoot and mRoot:IsA("BasePart") then
+                local okV, mv = pcall(function() return mRoot.AssemblyLinearVelocity end)
+                if okV and typeof(mv) == "Vector3" then
+                    targetVelFlat = Vector3.new(mv.X, 0, mv.Z)
+                    if targetVelFlat.Magnitude > 0.5 then
+                        local lead = targetVelFlat * 0.08
+                        if lead.Magnitude > 3.0 then lead = lead.Unit * 3.0 end
+                        destCF = CFrame.lookAt(destCF.Position + lead, destCF.Position + lead + destCF.LookVector)
+                    end
+                end
+            end
+        end
         local preWritePos = hrp.Position
         local flatErr = Vector3.new(destCF.Position.X - preWritePos.X, 0, destCF.Position.Z - preWritePos.Z).Magnitude
         local vertErr = math.abs(destCF.Position.Y - preWritePos.Y)
-        local inDeadband = (not hoverMode) and S.farm.movementGuard and flatErr <= 0.4 and vertErr <= 1.2
+        local inDeadband = (not hoverMode) and S.farm.movementGuard and flatErr <= 0.15 and vertErr <= 0.8
         local nextCF
         if inDeadband then
             local lookFlat = Vector3.new(destCF.LookVector.X, 0, destCF.LookVector.Z)
             lookFlat = (lookFlat.Magnitude > 0.05) and lookFlat.Unit or hrp.CFrame.LookVector
             nextCF = CFrame.lookAt(preWritePos, preWritePos + lookFlat)
-            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyLinearVelocity = (S.ui and S.ui.physicsMovement) and targetVelFlat or Vector3.zero
             hrp.AssemblyAngularVelocity = Vector3.zero
             hrp.CFrame = nextCF
         else
@@ -3872,7 +3922,9 @@ do
             else
                 local hum = type(getHum) == "function" and getHum() or nil
                 local bwAir = char and type(char.GetAttribute) == "function" and tonumber(char:GetAttribute("BW_AirUntil"))
-                local isAir = (hum and hum.FloorMaterial == Enum.Material.Air) or (bwAir and srvNow < bwAir)
+                local isAir = (bwAir and srvNow < bwAir)
+                    or (S.farm.posMode == "Above")
+                    or (hum and (not hum.PlatformStand) and hum.FloorMaterial == Enum.Material.Air)
                 local act = isAir and "aerial_attack" or "critical_attack"
                 if not onLiveCooldown("m2_" .. act) and not onLiveCooldown(act) then
                     CombatState.lastHeavyAt = now
@@ -5080,11 +5132,11 @@ do
             CombatState._bowCooldownUntil = 0
         end))
     end
-end
+end)() end
 
 -- 03 ANIMATION CATALOG & TELEMETRY
 -- Structured event logging and JSON export helpers.
-do
+do (function()
 	local S = ClientCtx.S
 	local PE = {
 		animDb = {},
@@ -7084,11 +7136,11 @@ do
 	ClientCtx.regCleanup(function()
 		PE.flushCalibrations(true)
 	end)
-end
+end)() end
 
 -- 04 TIMING RUNTIME, PROJECTILE TTC, 3D HITBOX ENGINE & LIVE NOTIFICATIONS
 -- Smart ping-compensated Auto Parry runtime for Eldforge.
-do
+do (function()
 	local S, PE = ClientCtx.S, ClientCtx.PE
 	local isAliveEpoch, regConn, regCleanup, spawnLoop =
 		ClientCtx.isAliveEpoch, ClientCtx.regConn, ClientCtx.regCleanup, ClientCtx.spawnLoop
@@ -10676,7 +10728,7 @@ do
 		PE.flushCalibrations(false)
 		task.wait(0.12)
 	end)
-end
+end)() end
 
 -- ============================================================================
 -- FLUFFY — 05 TARGET TRACKING & PROGRESSION
@@ -12351,9 +12403,151 @@ do (function()
     end
     ClientCtx.patrolZone = patrolZone
 
+    -- Auto-bind the nearest free village spawn point (Hearthvale vs Elderbough / TreeVillage)
+    -- Verified from ReplicatedStorage.RojoShared.SpawnPointsData + HearthInnkeeper/BoughReceptionist dialogues.
+    local SPAWN_VILLAGES = {
+        { attr = "Hearthvale",  label = "Hearthvale", npcId = "HearthInnkeeper",   npcName = "Barnaby Hearthbrew", pos = Vector3.new(1661, -77, 79) },
+        { attr = "TreeVillage", label = "Elderbough", npcId = "BoughReceptionist", npcName = "Tamsin Reedwhistle", pos = Vector3.new(-1497, 740, -192) },
+    }
+    local lastSpawnTryAt = {}
+    local function pickNearestSpawnVillage(targetPos)
+        if typeof(targetPos) ~= "Vector3" then return SPAWN_VILLAGES[1] end
+        local best, bestD = SPAWN_VILLAGES[1], math.huge
+        for _, v in ipairs(SPAWN_VILLAGES) do
+            local dx, dz = targetPos.X - v.pos.X, targetPos.Z - v.pos.Z
+            local d = math.sqrt(dx * dx + dz * dz)
+            if d < bestD then bestD, best = d, v end
+        end
+        return best
+    end
+    local function ensureNearestVillageSpawn(targetPos)
+        if not S.quests or not S.quests.autoSetSpawn then return false end
+        if typeof(targetPos) ~= "Vector3" then return false end
+        local desired = pickNearestSpawnVillage(targetPos)
+        if not desired then return false end
+        local curSpawn = tostring(LocalPlayer:GetAttribute("SpawnPoint") or LocalPlayer:GetAttribute("SpawnLast") or "")
+        if curSpawn == desired.attr then return true end
+        local now = os.clock()
+        if (now - (lastSpawnTryAt[desired.attr] or 0)) < 60 then return false end
+        lastSpawnTryAt[desired.attr] = now
+
+        local Events = type(getEvents) == "function" and getEvents() or nil
+        local function fireSpawnDialogue()
+            if Events and Events.Server and type(Events.Server.Fire) == "function" then
+                pcall(function() Events.Server:Fire("DialogueServer", "SelectOption", { NpcId = desired.npcId, OptionIndex = 1 }) end)
+                task.wait(0.35)
+                pcall(function() Events.Server:Fire("DialogueServer", "SelectOption", { NpcId = desired.npcId, OptionIndex = 1 }) end)
+                task.wait(0.35)
+            end
+        end
+
+        -- Try fast remote dialogue first; if server enforces proximity, travel to the innkeeper.
+        fireSpawnDialogue()
+        if tostring(LocalPlayer:GetAttribute("SpawnPoint") or LocalPlayer:GetAttribute("SpawnLast") or "") == desired.attr then
+            notify("Auto Spawn", "Spawn set to " .. desired.label .. ".", 3)
+            return true
+        end
+
+        QS.storyObjText = "Setting spawn -> " .. desired.label
+        if desired.attr == "TreeVillage" then
+            -- Elderbough sits at Y=737 in the Great Tree; never fly 700 studs vertically (triggers airtime snapback).
+            -- Instead travel on the ground to the Great Tree roots and use the official Great Vine climb prompt.
+            local hrpCheck = getHRP()
+            if not hrpCheck or hrpCheck.Position.Y < 650 then
+                local function findBottomVinePrompt()
+                    local bestPP, bestPos = nil, nil
+                    local function scanContainer(root)
+                        if not root then return end
+                        for _, d in ipairs(root:GetDescendants()) do
+                            if d:IsA("ProximityPrompt") and d.Enabled then
+                                local act = tostring(d.ActionText or ""):lower()
+                                local obj = tostring(d.ObjectText or ""):lower()
+                                if act:find("climb") and not act:find("down") and (obj:find("vine") or root.Name == "VineClimbPrompts") then
+                                    local par = d.Parent
+                                    local pos = par and (par:IsA("BasePart") and par.Position or (par:IsA("Attachment") and par.WorldPosition))
+                                    if pos and pos.Y < 300 then
+                                        bestPP, bestPos = d, pos
+                                        return
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    local decor = Workspace:FindFirstChild("EldforgeAddonsDecor")
+                    scanContainer(decor and decor:FindFirstChild("VineClimbPrompts"))
+                    if not bestPP and game:GetService("CollectionService") then
+                        for _, inst in ipairs(game:GetService("CollectionService"):GetTagged("ClimbVine")) do
+                            scanContainer(inst)
+                            if bestPP then break end
+                        end
+                    end
+                    return bestPP, bestPos
+                end
+
+                local vinePP, vinePos = findBottomVinePrompt()
+                if not vinePos then
+                    local gy = findGroundY(-1430, -230, 220)
+                    moveToCFrame(CFrame.new(-1430, gy, -230), not S.ui.safeGlide)
+                    task.wait(0.4)
+                    vinePP, vinePos = findBottomVinePrompt()
+                end
+                if vinePP and vinePos then
+                    moveToCFrame(CFrame.new(vinePos + Vector3.new(0, 2, 0)), not S.ui.safeGlide)
+                    task.wait(0.2)
+                    pcall(triggerPrompt, vinePP, 0.6)
+                    local tWarp = os.clock()
+                    while isAliveEpoch() and (os.clock() - tWarp) < 6.0 do
+                        local h = getHRP()
+                        if h and h.Position.Y >= 680 then break end
+                        task.wait(0.2)
+                    end
+                    task.wait(0.35)
+                else
+                    -- Don't fly 700 studs up if vine prompt isn't found; abort safely so we never snapback.
+                    return false
+                end
+            end
+            local hNow = getHRP()
+            if not hNow or hNow.Position.Y < 650 then return false end
+            travelToNPC(desired.npcName, 12)
+        else
+            local reached = travelToNPC(desired.npcName, 12)
+            if not reached then
+                moveToCFrame(CFrame.new(desired.pos + Vector3.new(0, 3, 0)), not S.ui.safeGlide)
+            end
+        end
+        task.wait(0.25)
+        -- Trigger TalkPrompt if nearby
+        local hrpNow = getHRP()
+        local inter = Workspace:FindFirstChild("Interactive")
+        local npcsFolder = inter and inter:FindFirstChild("NPCs")
+        local npc = (npcsFolder and npcsFolder:FindFirstChild(desired.npcName)) or Workspace:FindFirstChild(desired.npcName, true)
+        if npc and hrpNow then
+            local pp = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if pp then pcall(triggerPrompt, pp, 0.1) end
+            task.wait(0.3)
+        end
+        fireSpawnDialogue()
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local hud = pg and pg:FindFirstChild("HUD")
+        local dlgFrame = hud and hud:FindFirstChild("Root") and hud.Root:FindFirstChild("GameplayHUD") and hud.Root.GameplayHUD:FindFirstChild("Dialogue")
+        if dlgFrame and dlgFrame.Visible then pcall(function() dlgFrame.Visible = false end) end
+
+        if tostring(LocalPlayer:GetAttribute("SpawnPoint") or LocalPlayer:GetAttribute("SpawnLast") or "") == desired.attr then
+            notify("Auto Spawn", "Spawn set to " .. desired.label .. ".", 3)
+            return true
+        end
+        return false
+    end
+    ClientCtx.ensureNearestVillageSpawn = ensureNearestVillageSpawn
+
     -- Find and fight a specific mob by MobType / Name / PlateName / SideBoss cleanly
     local function fightMobType(mobTypeName, fallbackPos, preferredZone)
         if not mobTypeName or mobTypeName == "" then return false end
+        if S.quests and S.quests.autoStoryQuest and S.quests.autoSetSpawn then
+            local refPos = fallbackPos or resolveZoneCenterForMob(mobTypeName, preferredZone)
+            if refPos then ensureNearestVillageSpawn(refPos) end
+        end
         local combat = ClientCtx.Combat
         if combat and combat.holdTarget and not matchesMobType(combat.holdTarget, mobTypeName) then
             if type(ClientCtx.clearCombatHold) == "function" then ClientCtx.clearCombatHold() end
@@ -14406,7 +14600,7 @@ end
 -- ============================================================================
 -- FLUFFY — 08 CHARACTER STATE, RUNTIME GUARDS & OVERLAY
 -- ============================================================================
-do
+do (function()
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -14696,7 +14890,8 @@ do
             local prevState = callbackStats.state
             callbackStats.ready = false
             setQuarantineState(callbackStats, "DEGRADED")
-            if prevState ~= "DEGRADED" and type(ClientCtx.stopAutomatedMovement) == "function" then
+            local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+            if prevState ~= "DEGRADED" and (externalEnableDetected or not closureOk) and type(ClientCtx.stopAutomatedMovement) == "function" then
                 local S = ClientCtx.S
                 local moving = S and ((S.farm and S.farm.enabled) or (S.quests and S.quests.autoStoryQuest)
                     or (S.gather and S.gather.enabled) or (S.player and S.player.flyEnabled))
@@ -16627,7 +16822,7 @@ do
             end
         end)
     end
-end
+end)() end
 
 -- ============================================================================
 -- FLUFFY — 09 SESSION, WEBHOOK, RADAR HUD & CLEANUP
@@ -16753,6 +16948,63 @@ do
             ClientCtx.redeemCode(c)
             task.wait(0.35)
         end
+    end
+
+    -- ========================================================================
+    -- 3B. REMOTE CRAFT & SMELT HUD VIEWERS
+    -- ========================================================================
+    function ClientCtx.openCraftHud()
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        local hud = pg and pg:FindFirstChild("HUD")
+        local uiRoot = hud and hud:FindFirstChild("UI")
+        local controllers = uiRoot and uiRoot:FindFirstChild("IngameControllers")
+        local mod = controllers and controllers:FindFirstChild("CraftingController")
+        if not mod or not mod:IsA("ModuleScript") then
+            notify("Craft HUD", "CraftingController not found.", 3)
+            return false
+        end
+        local okReq, ctrl = pcall(require, mod)
+        if not okReq or type(ctrl) ~= "table" or type(ctrl.Open) ~= "function" then
+            notify("Craft HUD", "Failed to load CraftingController.", 3)
+            return false
+        end
+        local root = hud:FindFirstChild("Root")
+        local gp = root and root:FindFirstChild("GameplayHUD")
+        local frame = gp and gp:FindFirstChild("Crafting")
+        if frame and frame.Visible and type(ctrl.Close) == "function" then
+            pcall(ctrl.Close)
+            return true, "closed"
+        end
+        local okOpen = pcall(ctrl.Open)
+        if not okOpen then
+            notify("Craft HUD", "Failed to open Craft HUD.", 3)
+            return false
+        end
+        return true, "opened"
+    end
+
+    function ClientCtx.openSmeltHud()
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        local existing = pg and pg:FindFirstChild("SmeltingWindow")
+        if existing then
+            pcall(function() existing:Destroy() end)
+            return true, "closed"
+        end
+        local ev = getAddonRemote("SmeltingEvent")
+        if not ev or not ev:IsA("RemoteEvent") then
+            notify("Smelt HUD", "SmeltingEvent remote not found.", 3)
+            return false
+        end
+        if type(firesignal) ~= "function" then
+            notify("Smelt HUD", "Executor missing firesignal().", 3)
+            return false
+        end
+        local okFire = pcall(firesignal, ev.OnClientEvent, "Open", { Anywhere = true })
+        if not okFire then
+            notify("Smelt HUD", "Failed to open Smelt HUD.", 3)
+            return false
+        end
+        return true, "opened"
     end
 
     -- ========================================================================
@@ -18181,6 +18433,13 @@ do
         })
         ClientCtx.Toggles.AutoAcceptPromo = tgAutoPromo
 
+        local tgAutoSpawn = gbRight:AddToggle("AutoSetSpawn", {
+            Text = "Auto Nearest Spawn", Default = S.quests.autoSetSpawn ~= false,
+            Tooltip = "Auto-binds Hearthvale or Elderbough spawn point to whichever village is closest to your active quest/hunt",
+            Callback = function(v) S.quests.autoSetSpawn = v end,
+        })
+        ClientCtx.Toggles.AutoSetSpawn = tgAutoSpawn
+
         local depGuild = gbRight:AddDependencyBox()
         depGuild:SetupDependencies({ { tgGuildHunts, true } })
         depGuild:AddDropdown("PreferHuntType", {
@@ -18292,6 +18551,17 @@ do
             Callback = function(v) S.fish.locationMode = v end,
         })
         ui.lblFishStats = gbRight:AddLabel("Fish: Idle | Catches: 0", true)
+        gbRight:AddDivider()
+        gbRight:AddButton({
+            Text = "Open Craft HUD (Remote)",
+            Tooltip = "Toggle native Crafting UI from anywhere to view recipes & materials",
+            Func = function() ClientCtx.openCraftHud() end,
+        })
+        gbRight:AddButton({
+            Text = "Open Smelt HUD (Remote)",
+            Tooltip = "Toggle native Smelting UI from anywhere (view ores/bars; smelting requires furnace range)",
+            Func = function() ClientCtx.openSmeltHud() end,
+        })
     end
 
     -- ========================================================================

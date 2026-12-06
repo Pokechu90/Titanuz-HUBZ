@@ -1,7 +1,7 @@
 -- ============================================================================
 -- FLUFFY — 08 CHARACTER STATE, RUNTIME GUARDS & OVERLAY
 -- ============================================================================
-do
+do (function()
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -291,7 +291,8 @@ do
             local prevState = callbackStats.state
             callbackStats.ready = false
             setQuarantineState(callbackStats, "DEGRADED")
-            if prevState ~= "DEGRADED" and type(ClientCtx.stopAutomatedMovement) == "function" then
+            local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+            if prevState ~= "DEGRADED" and (externalEnableDetected or not closureOk) and type(ClientCtx.stopAutomatedMovement) == "function" then
                 local S = ClientCtx.S
                 local moving = S and ((S.farm and S.farm.enabled) or (S.quests and S.quests.autoStoryQuest)
                     or (S.gather and S.gather.enabled) or (S.player and S.player.flyEnabled))
@@ -2222,4 +2223,4 @@ do
             end
         end)
     end
-end
+end)() end

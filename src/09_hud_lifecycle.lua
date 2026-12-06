@@ -125,6 +125,63 @@ do
     end
 
     -- ========================================================================
+    -- 3B. REMOTE CRAFT & SMELT HUD VIEWERS
+    -- ========================================================================
+    function ClientCtx.openCraftHud()
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        local hud = pg and pg:FindFirstChild("HUD")
+        local uiRoot = hud and hud:FindFirstChild("UI")
+        local controllers = uiRoot and uiRoot:FindFirstChild("IngameControllers")
+        local mod = controllers and controllers:FindFirstChild("CraftingController")
+        if not mod or not mod:IsA("ModuleScript") then
+            notify("Craft HUD", "CraftingController not found.", 3)
+            return false
+        end
+        local okReq, ctrl = pcall(require, mod)
+        if not okReq or type(ctrl) ~= "table" or type(ctrl.Open) ~= "function" then
+            notify("Craft HUD", "Failed to load CraftingController.", 3)
+            return false
+        end
+        local root = hud:FindFirstChild("Root")
+        local gp = root and root:FindFirstChild("GameplayHUD")
+        local frame = gp and gp:FindFirstChild("Crafting")
+        if frame and frame.Visible and type(ctrl.Close) == "function" then
+            pcall(ctrl.Close)
+            return true, "closed"
+        end
+        local okOpen = pcall(ctrl.Open)
+        if not okOpen then
+            notify("Craft HUD", "Failed to open Craft HUD.", 3)
+            return false
+        end
+        return true, "opened"
+    end
+
+    function ClientCtx.openSmeltHud()
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        local existing = pg and pg:FindFirstChild("SmeltingWindow")
+        if existing then
+            pcall(function() existing:Destroy() end)
+            return true, "closed"
+        end
+        local ev = getAddonRemote("SmeltingEvent")
+        if not ev or not ev:IsA("RemoteEvent") then
+            notify("Smelt HUD", "SmeltingEvent remote not found.", 3)
+            return false
+        end
+        if type(firesignal) ~= "function" then
+            notify("Smelt HUD", "Executor missing firesignal().", 3)
+            return false
+        end
+        local okFire = pcall(firesignal, ev.OnClientEvent, "Open", { Anywhere = true })
+        if not okFire then
+            notify("Smelt HUD", "Failed to open Smelt HUD.", 3)
+            return false
+        end
+        return true, "opened"
+    end
+
+    -- ========================================================================
     -- 4. BOSS & RARE DROP NOTIFIER
     -- ========================================================================
     do

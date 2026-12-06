@@ -1,7 +1,7 @@
 -- ============================================================================
 -- FLUFFY — 02 ACTION LOOP, TARGETING & SKILLS
 -- ============================================================================
-do
+do (function()
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -497,10 +497,10 @@ do
                 local dtL = math.clamp(nowT - _smoothLookAt, 0, 0.15)
                 local dot = math.clamp(_smoothFlatLook:Dot(rawFlatLook), -1, 1)
                 local angle = math.acos(dot)
-                -- Track normal turns immediately; only curve around at 720 deg/s on sudden >125-deg flips
+                -- Track turns immediately; only curve around rapidly (1440 deg/s) on sudden >145-deg flips
                 -- so the character sticks tightly behind the mob without cutting straight through its body.
-                if angle > math.rad(125) then
-                    local maxStep = math.rad(720) * dtL
+                if angle > math.rad(145) then
+                    local maxStep = math.rad(1440) * dtL
                     if angle > maxStep then
                         local t = maxStep / angle
                         local blended = _smoothFlatLook:Lerp(rawFlatLook, t)
@@ -988,7 +988,8 @@ do
         end
         movement.recentCorrections = recent
 
-        local isDegraded = (qState == "DEGRADED") or (ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.active == true and qReady == false)
+        local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+        local isDegraded = (not closureOk) and ((qState == "DEGRADED") or (ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.active == true and qReady == false))
         if sharedAction == "STOP" or isDegraded or largeCount >= 3 or mediumCount >= 5 then
             local detail = ("%.1f studs [%s] (%d large / %d medium in 15s%s)"):format(
                 displacement, category, largeCount, mediumCount, isDegraded and ", guard DEGRADED" or "")
@@ -1079,12 +1080,35 @@ do
         end
     end
 
+    local _mobileFallbackNotified = false
     local function armCombatMovementGuard()
             CombatState.movement.guardUntil = os.clock() + 10
             if ClientCtx.MovementCallbackStats and not ClientCtx.MovementCallbackStats.ready then reportGuardReady=false end
             if not reportGuardReady then
-                reportGuardReady = type(ClientCtx.ensureNamecallHook) == "function" and ClientCtx.ensureNamecallHook()
+                reportGuardReady = type(ClientCtx.ensureNamecallHook) == "function" and ClientCtx.ensureNamecallHook(true)
                 if not reportGuardReady then
+                    -- If closure hooks are already installed (common on Delta Android where getconnections
+                    -- misses some RunService callbacks), continue safely using closure guard instead of killing toggles.
+                    local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
+                    if closureOk then
+                        reportGuardReady = true
+                        if not _mobileFallbackNotified then
+                            _mobileFallbackNotified = true
+                            notify("Mobile Compatibility", "Closure guard active (callback quarantine partial) — Auto Farm allowed.", 4)
+                        end
+                        return true
+                    end
+                    -- Lite executors without getconnections/hookfunction: fall back cleanly to Grounded mode.
+                    local cbSup = ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.supported
+                    if cbSup == false or type(getconnections) ~= "function" or type(hookfunction) ~= "function" then
+                        if S.ui then S.ui.groundedMovement = true end
+                        reportGuardReady = type(ClientCtx.ensureNamecallHook) == "function" and ClientCtx.ensureNamecallHook() or true
+                        if not _mobileFallbackNotified then
+                            _mobileFallbackNotified = true
+                            notify("Mobile Compatibility", "Executor lacks guard hooks — switched to Grounded mode so Auto Farm stays active.", 5)
+                        end
+                        return true
+                    end
                     stopCombatAndFarmSafely("GUARD_UNAVAILABLE", "movement report guard could not be installed")
                     return false
                 end
@@ -1245,12 +1269,12 @@ do
         hrp.AssemblyAngularVelocity = Vector3.zero
 
         -- Combat always uses bounded steps, even if the general instant-travel option is enabled.
-        local speed = math.min(math.clamp(tonumber(S.ui.glideSpeed) or 145, 5, 380),
-            math.clamp(tonumber(S.player.flySpeed) or 80, 5, 350))
-        if S.farm.movementGuard and not hoverMode then
-            -- Keep Behind/Stand Front fast enough to stay tightly behind lunging mobs/bosses
-            -- while staying below extreme teleport-spike velocities.
-            speed = math.min(speed, 70)
+        local speed = math.clamp(tonumber(S.ui.glideSpeed) or 145, 5, 380)
+        if hoverMode then
+            speed = math.min(speed, math.clamp(tonumber(S.player.flySpeed) or 80, 5, 350))
+        elseif S.farm.movementGuard then
+            -- Fast enough to stick tightly behind lunging/turning mobs & bosses without teleport spikes.
+            speed = math.min(speed, 115)
         end
         if CombatState.movement.speedCap then
             local lastCorrAt = CombatState.movement.lastCorrectionAt or 0
@@ -1260,16 +1284,33 @@ do
                 speed = math.min(speed, CombatState.movement.speedCap)
             end
         end
+        -- Velocity feedforward: lead moving targets slightly so Behind stays locked to their back instead of trailing.
+        local targetVelFlat = Vector3.zero
+        local holdMob = CombatState.holdTarget
+        if holdMob and not hoverMode then
+            local mRoot = holdMob:FindFirstChild("HumanoidRootPart") or holdMob.PrimaryPart
+            if mRoot and mRoot:IsA("BasePart") then
+                local okV, mv = pcall(function() return mRoot.AssemblyLinearVelocity end)
+                if okV and typeof(mv) == "Vector3" then
+                    targetVelFlat = Vector3.new(mv.X, 0, mv.Z)
+                    if targetVelFlat.Magnitude > 0.5 then
+                        local lead = targetVelFlat * 0.08
+                        if lead.Magnitude > 3.0 then lead = lead.Unit * 3.0 end
+                        destCF = CFrame.lookAt(destCF.Position + lead, destCF.Position + lead + destCF.LookVector)
+                    end
+                end
+            end
+        end
         local preWritePos = hrp.Position
         local flatErr = Vector3.new(destCF.Position.X - preWritePos.X, 0, destCF.Position.Z - preWritePos.Z).Magnitude
         local vertErr = math.abs(destCF.Position.Y - preWritePos.Y)
-        local inDeadband = (not hoverMode) and S.farm.movementGuard and flatErr <= 0.4 and vertErr <= 1.2
+        local inDeadband = (not hoverMode) and S.farm.movementGuard and flatErr <= 0.15 and vertErr <= 0.8
         local nextCF
         if inDeadband then
             local lookFlat = Vector3.new(destCF.LookVector.X, 0, destCF.LookVector.Z)
             lookFlat = (lookFlat.Magnitude > 0.05) and lookFlat.Unit or hrp.CFrame.LookVector
             nextCF = CFrame.lookAt(preWritePos, preWritePos + lookFlat)
-            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyLinearVelocity = (S.ui and S.ui.physicsMovement) and targetVelFlat or Vector3.zero
             hrp.AssemblyAngularVelocity = Vector3.zero
             hrp.CFrame = nextCF
         else
@@ -1468,7 +1509,9 @@ do
             else
                 local hum = type(getHum) == "function" and getHum() or nil
                 local bwAir = char and type(char.GetAttribute) == "function" and tonumber(char:GetAttribute("BW_AirUntil"))
-                local isAir = (hum and hum.FloorMaterial == Enum.Material.Air) or (bwAir and srvNow < bwAir)
+                local isAir = (bwAir and srvNow < bwAir)
+                    or (S.farm.posMode == "Above")
+                    or (hum and (not hum.PlatformStand) and hum.FloorMaterial == Enum.Material.Air)
                 local act = isAir and "aerial_attack" or "critical_attack"
                 if not onLiveCooldown("m2_" .. act) and not onLiveCooldown(act) then
                     CombatState.lastHeavyAt = now
@@ -2676,4 +2719,4 @@ do
             CombatState._bowCooldownUntil = 0
         end))
     end
-end
+end)() end

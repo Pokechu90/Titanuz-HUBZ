@@ -864,9 +864,151 @@ do (function()
     end
     ClientCtx.patrolZone = patrolZone
 
+    -- Auto-bind the nearest free village spawn point (Hearthvale vs Elderbough / TreeVillage)
+    -- Verified from ReplicatedStorage.RojoShared.SpawnPointsData + HearthInnkeeper/BoughReceptionist dialogues.
+    local SPAWN_VILLAGES = {
+        { attr = "Hearthvale",  label = "Hearthvale", npcId = "HearthInnkeeper",   npcName = "Barnaby Hearthbrew", pos = Vector3.new(1661, -77, 79) },
+        { attr = "TreeVillage", label = "Elderbough", npcId = "BoughReceptionist", npcName = "Tamsin Reedwhistle", pos = Vector3.new(-1497, 740, -192) },
+    }
+    local lastSpawnTryAt = {}
+    local function pickNearestSpawnVillage(targetPos)
+        if typeof(targetPos) ~= "Vector3" then return SPAWN_VILLAGES[1] end
+        local best, bestD = SPAWN_VILLAGES[1], math.huge
+        for _, v in ipairs(SPAWN_VILLAGES) do
+            local dx, dz = targetPos.X - v.pos.X, targetPos.Z - v.pos.Z
+            local d = math.sqrt(dx * dx + dz * dz)
+            if d < bestD then bestD, best = d, v end
+        end
+        return best
+    end
+    local function ensureNearestVillageSpawn(targetPos)
+        if not S.quests or not S.quests.autoSetSpawn then return false end
+        if typeof(targetPos) ~= "Vector3" then return false end
+        local desired = pickNearestSpawnVillage(targetPos)
+        if not desired then return false end
+        local curSpawn = tostring(LocalPlayer:GetAttribute("SpawnPoint") or LocalPlayer:GetAttribute("SpawnLast") or "")
+        if curSpawn == desired.attr then return true end
+        local now = os.clock()
+        if (now - (lastSpawnTryAt[desired.attr] or 0)) < 60 then return false end
+        lastSpawnTryAt[desired.attr] = now
+
+        local Events = type(getEvents) == "function" and getEvents() or nil
+        local function fireSpawnDialogue()
+            if Events and Events.Server and type(Events.Server.Fire) == "function" then
+                pcall(function() Events.Server:Fire("DialogueServer", "SelectOption", { NpcId = desired.npcId, OptionIndex = 1 }) end)
+                task.wait(0.35)
+                pcall(function() Events.Server:Fire("DialogueServer", "SelectOption", { NpcId = desired.npcId, OptionIndex = 1 }) end)
+                task.wait(0.35)
+            end
+        end
+
+        -- Try fast remote dialogue first; if server enforces proximity, travel to the innkeeper.
+        fireSpawnDialogue()
+        if tostring(LocalPlayer:GetAttribute("SpawnPoint") or LocalPlayer:GetAttribute("SpawnLast") or "") == desired.attr then
+            notify("Auto Spawn", "Spawn set to " .. desired.label .. ".", 3)
+            return true
+        end
+
+        QS.storyObjText = "Setting spawn -> " .. desired.label
+        if desired.attr == "TreeVillage" then
+            -- Elderbough sits at Y=737 in the Great Tree; never fly 700 studs vertically (triggers airtime snapback).
+            -- Instead travel on the ground to the Great Tree roots and use the official Great Vine climb prompt.
+            local hrpCheck = getHRP()
+            if not hrpCheck or hrpCheck.Position.Y < 650 then
+                local function findBottomVinePrompt()
+                    local bestPP, bestPos = nil, nil
+                    local function scanContainer(root)
+                        if not root then return end
+                        for _, d in ipairs(root:GetDescendants()) do
+                            if d:IsA("ProximityPrompt") and d.Enabled then
+                                local act = tostring(d.ActionText or ""):lower()
+                                local obj = tostring(d.ObjectText or ""):lower()
+                                if act:find("climb") and not act:find("down") and (obj:find("vine") or root.Name == "VineClimbPrompts") then
+                                    local par = d.Parent
+                                    local pos = par and (par:IsA("BasePart") and par.Position or (par:IsA("Attachment") and par.WorldPosition))
+                                    if pos and pos.Y < 300 then
+                                        bestPP, bestPos = d, pos
+                                        return
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    local decor = Workspace:FindFirstChild("EldforgeAddonsDecor")
+                    scanContainer(decor and decor:FindFirstChild("VineClimbPrompts"))
+                    if not bestPP and game:GetService("CollectionService") then
+                        for _, inst in ipairs(game:GetService("CollectionService"):GetTagged("ClimbVine")) do
+                            scanContainer(inst)
+                            if bestPP then break end
+                        end
+                    end
+                    return bestPP, bestPos
+                end
+
+                local vinePP, vinePos = findBottomVinePrompt()
+                if not vinePos then
+                    local gy = findGroundY(-1430, -230, 220)
+                    moveToCFrame(CFrame.new(-1430, gy, -230), not S.ui.safeGlide)
+                    task.wait(0.4)
+                    vinePP, vinePos = findBottomVinePrompt()
+                end
+                if vinePP and vinePos then
+                    moveToCFrame(CFrame.new(vinePos + Vector3.new(0, 2, 0)), not S.ui.safeGlide)
+                    task.wait(0.2)
+                    pcall(triggerPrompt, vinePP, 0.6)
+                    local tWarp = os.clock()
+                    while isAliveEpoch() and (os.clock() - tWarp) < 6.0 do
+                        local h = getHRP()
+                        if h and h.Position.Y >= 680 then break end
+                        task.wait(0.2)
+                    end
+                    task.wait(0.35)
+                else
+                    -- Don't fly 700 studs up if vine prompt isn't found; abort safely so we never snapback.
+                    return false
+                end
+            end
+            local hNow = getHRP()
+            if not hNow or hNow.Position.Y < 650 then return false end
+            travelToNPC(desired.npcName, 12)
+        else
+            local reached = travelToNPC(desired.npcName, 12)
+            if not reached then
+                moveToCFrame(CFrame.new(desired.pos + Vector3.new(0, 3, 0)), not S.ui.safeGlide)
+            end
+        end
+        task.wait(0.25)
+        -- Trigger TalkPrompt if nearby
+        local hrpNow = getHRP()
+        local inter = Workspace:FindFirstChild("Interactive")
+        local npcsFolder = inter and inter:FindFirstChild("NPCs")
+        local npc = (npcsFolder and npcsFolder:FindFirstChild(desired.npcName)) or Workspace:FindFirstChild(desired.npcName, true)
+        if npc and hrpNow then
+            local pp = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if pp then pcall(triggerPrompt, pp, 0.1) end
+            task.wait(0.3)
+        end
+        fireSpawnDialogue()
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local hud = pg and pg:FindFirstChild("HUD")
+        local dlgFrame = hud and hud:FindFirstChild("Root") and hud.Root:FindFirstChild("GameplayHUD") and hud.Root.GameplayHUD:FindFirstChild("Dialogue")
+        if dlgFrame and dlgFrame.Visible then pcall(function() dlgFrame.Visible = false end) end
+
+        if tostring(LocalPlayer:GetAttribute("SpawnPoint") or LocalPlayer:GetAttribute("SpawnLast") or "") == desired.attr then
+            notify("Auto Spawn", "Spawn set to " .. desired.label .. ".", 3)
+            return true
+        end
+        return false
+    end
+    ClientCtx.ensureNearestVillageSpawn = ensureNearestVillageSpawn
+
     -- Find and fight a specific mob by MobType / Name / PlateName / SideBoss cleanly
     local function fightMobType(mobTypeName, fallbackPos, preferredZone)
         if not mobTypeName or mobTypeName == "" then return false end
+        if S.quests and S.quests.autoStoryQuest and S.quests.autoSetSpawn then
+            local refPos = fallbackPos or resolveZoneCenterForMob(mobTypeName, preferredZone)
+            if refPos then ensureNearestVillageSpawn(refPos) end
+        end
         local combat = ClientCtx.Combat
         if combat and combat.holdTarget and not matchesMobType(combat.holdTarget, mobTypeName) then
             if type(ClientCtx.clearCombatHold) == "function" then ClientCtx.clearCombatHold() end
