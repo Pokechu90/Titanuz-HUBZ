@@ -726,20 +726,28 @@ do
         pcall(function() RunService:UnbindFromRenderStep(BIND_NAME) end)
     end)
 
-    function ClientCtx.toggleLockOnTarget()
-        S.lockon.enabled = not S.lockon.enabled
+    function ClientCtx.setLockOnEnabled(enabled)
+        S.lockon.enabled = enabled and true or false
         lastLockScanAt = 0
         if not S.lockon.enabled then
-            LockState.target = nil
-            LockState.targetName = "None"
-            LockState.aimPos = nil
-            LockState.dist = 0
-            LockState.hpPct = 0
+            if not S.lockon.silentAim then
+                LockState.target = nil
+                LockState.targetName = "None"
+                LockState.aimPos = nil
+                LockState.dist = 0
+                LockState.hpPct = 0
+            end
         else
             LockState.target = pickLockTarget()
         end
+    end
+
+    function ClientCtx.toggleLockOnTarget()
+        local nextState = not S.lockon.enabled
         if ClientCtx.Toggles.LockEnabled and ClientCtx.Toggles.LockEnabled.SetValue then
-            pcall(function() ClientCtx.Toggles.LockEnabled:SetValue(S.lockon.enabled) end)
+            pcall(function() ClientCtx.Toggles.LockEnabled:SetValue(nextState) end)
+        else
+            ClientCtx.setLockOnEnabled(nextState)
         end
     end
 

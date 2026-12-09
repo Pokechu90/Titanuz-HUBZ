@@ -154,6 +154,8 @@ do
                     or ch:GetAttribute("FluffyHubOwner") == "Eldforge"
                     or ch.Name == "BeverlyLib"
                     or ch.Name == "Obsidian"
+                    or ch.Name == "ObsidianOverlay"
+                    or ch.Name == "ObsidianLoading"
                 ) then
                     pcall(function() ch:Destroy() end)
                 end
@@ -162,43 +164,70 @@ do
     end
 end
 
--- Load ClientUI & SaveManager
-local Library, SaveManager
+-- Load the canonical BeverlyLIB and both addons; re-exec always tries HTTP first.
+local Library, ThemeManager, SaveManager
 do
-    local LIB_URL = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/main/Library.lua"
-    local SM_URL  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/main/addons/SaveManager.lua"
+    local LIB_REPO = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/refs/heads/main/"
+    local LIB_PIN  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/b2dc65c/"
+    local LIB_REV  = "b2dc65c"
+    if type(_G.__ClientUISrcCacheByUrl) ~= "table" then
+        _G.__ClientUISrcCacheByUrl = {}
+    end
+    local sourceCache = _G.__ClientUISrcCacheByUrl
 
-    local function safeFetchCode(url, fallbackPath, cacheKey)
-        if cacheKey and type(_G[cacheKey]) == "string" and #_G[cacheKey] > 200 then
-            return _G[cacheKey]
-        end
+    local function safeFetchCode(url, fallbackPath)
         local ok, src = pcall(function() return game:HttpGet(url) end)
         if ok and type(src) == "string" and #src > 200 then
-            if cacheKey then _G[cacheKey] = src end
+            sourceCache[url] = src
             return src
         end
-        if type(isfile) == "function" and type(readfile) == "function" and fallbackPath and isfile(fallbackPath) then
+        -- Memory/disk are offline fallbacks, never an override for a fresh response.
+        local cached = sourceCache[url]
+        if type(cached) == "string" and #cached > 200 then return cached end
+        if type(readfile) == "function" and fallbackPath then
             local okF, fsrc = pcall(readfile, fallbackPath)
             if okF and type(fsrc) == "string" and #fsrc > 200 then
-                if cacheKey then _G[cacheKey] = fsrc end
+                sourceCache[url] = fsrc
                 return fsrc
             end
         end
         return nil
     end
 
-    local libSrc = safeFetchCode(LIB_URL, "ClientUI/Library.lua", "__ClientUISrcCache")
+    local libSrc = safeFetchCode(LIB_REPO .. "Library.lua?v=" .. LIB_REV, "ClientUI/Library.lua")
+    if type(libSrc) == "string" and not libSrc:find("ObsidianOverlay", 1, true) then
+        local pinSrc = safeFetchCode(LIB_PIN .. "Library.lua", nil)
+        if type(pinSrc) == "string" and #pinSrc > 200 then
+            libSrc = pinSrc
+        end
+    end
     assert(libSrc, "[Fluffy Eldforge] Failed to load UI Library.lua")
     Library = loadstring(libSrc)()
     assert(type(Library) == "table", "[Fluffy Eldforge] UI Library returned invalid table")
 
-    local smSrc = safeFetchCode(SM_URL, "ClientUI/addons/SaveManager.lua", "__ClientSMSrcCache")
-    if smSrc then
-        local okSm, mod = pcall(function() return loadstring(smSrc)() end)
-        if okSm and type(mod) == "table" then
-            SaveManager = mod
+    local function loadAddon(path)
+        local src = safeFetchCode(LIB_REPO .. path .. "?v=" .. LIB_REV, "ClientUI/" .. path)
+        if not src then
+            src = safeFetchCode(LIB_PIN .. path, nil)
         end
+        if not src then
+            warn("[Fluffy Eldforge] Failed to load optional addon " .. path)
+            return nil
+        end
+        local chunk, compileError = loadstring(src)
+        if not chunk then
+            warn("[Fluffy Eldforge] Invalid addon " .. path .. ": " .. tostring(compileError))
+            return nil
+        end
+        local okAddon, mod = pcall(chunk)
+        if not okAddon or type(mod) ~= "table" then
+            warn("[Fluffy Eldforge] Failed to initialize addon " .. path .. ": " .. tostring(mod))
+            return nil
+        end
+        return mod
     end
+    ThemeManager = loadAddon("addons/ThemeManager.lua")
+    SaveManager = loadAddon("addons/SaveManager.lua")
 end
 
 -- ============================================================================
@@ -245,6 +274,7 @@ local ClientCtx = {
     Cleanups      = {},
     Toggles       = {},
     Library       = Library,
+    ThemeManager  = ThemeManager,
     SaveManager   = SaveManager,
     Window        = nil,
 }
@@ -478,6 +508,18 @@ local S = {
         scanRange      = 1500,
         glideNodes     = true,
         stealthUnder   = false,
+        mineArea       = "All Areas", -- All Areas | Current Area | Glimmerdeep Cavern | Silvervein Mine | Goblin Warrens | Hearthvale East | Gloomfen North | Fangwood Ridge | Hearthvale
+        mineAreaRadius = 220,
+        mineAnchorPos  = nil,
+    },
+    session = {
+        autoReconnect  = false,
+        reconnectMode  = "Same Server", -- Same Server | Public Server
+        reconnectDelay = 3,
+        autoReexec     = true,
+        autoPickSlot   = false,
+        slotChoice     = "slot_1",      -- slot_1 .. slot_5 | Last Used
+        autoDeploy     = true,
     },
     fish = {
         enabled        = false,
@@ -547,7 +589,7 @@ local S = {
         fpsBoost       = false,
     },
     ui = {
-        theme          = "Graphite Silver",
+        theme          = "Default",
         bgOpacity      = 0.08,
         notifySide     = "Right",
         safeGlide      = true,
@@ -559,82 +601,30 @@ local S = {
 }
 
 -- ============================================================================
--- COLOR THEMES (PARITY WITH FOUR BLUES + BEVERLYLIB)
+-- LIVE BEVERLYLIB PALETTE (THEME MANAGER OWNS ALL COLOR MUTATIONS)
 -- ============================================================================
-local THEMES = {
-    ["Graphite Silver"] = {
-        Background = Color3.fromRGB(16, 17, 20), Main = Color3.fromRGB(22, 24, 29),
-        Card = Color3.fromRGB(28, 30, 36), Accent = Color3.fromRGB(210, 214, 224),
-        Outline = Color3.fromRGB(48, 52, 62), FontColor = Color3.fromRGB(238, 240, 246),
-        MutedFont = Color3.fromRGB(150, 156, 170),
-    },
-    ["Moss + Lime"] = {
-        Background = Color3.fromRGB(13, 18, 15), Main = Color3.fromRGB(19, 26, 21),
-        Card = Color3.fromRGB(25, 34, 27), Accent = Color3.fromRGB(163, 230, 53),
-        Outline = Color3.fromRGB(45, 62, 50), FontColor = Color3.fromRGB(236, 245, 238),
-        MutedFont = Color3.fromRGB(145, 168, 150),
-    },
-    ["Legacy Mono"] = {
-        Background = Color3.fromRGB(12, 12, 12), Main = Color3.fromRGB(18, 18, 18),
-        Card = Color3.fromRGB(26, 26, 26), Accent = Color3.fromRGB(245, 245, 245),
-        Outline = Color3.fromRGB(46, 46, 46), FontColor = Color3.fromRGB(240, 240, 240),
-        MutedFont = Color3.fromRGB(152, 152, 152),
-    },
-    ["Obsidian Rose"] = {
-        Background = Color3.fromRGB(18, 14, 18), Main = Color3.fromRGB(25, 19, 24),
-        Card = Color3.fromRGB(33, 25, 31), Accent = Color3.fromRGB(244, 114, 182),
-        Outline = Color3.fromRGB(62, 42, 56), FontColor = Color3.fromRGB(248, 236, 244),
-        MutedFont = Color3.fromRGB(172, 142, 162),
-    },
-    ["Nordic Slate"] = {
-        Background = Color3.fromRGB(15, 19, 25), Main = Color3.fromRGB(21, 27, 35),
-        Card = Color3.fromRGB(28, 35, 45), Accent = Color3.fromRGB(125, 211, 252),
-        Outline = Color3.fromRGB(48, 60, 76), FontColor = Color3.fromRGB(234, 242, 250),
-        MutedFont = Color3.fromRGB(142, 162, 184),
-    },
-    ["Catppuccin Mocha"] = {
-        Background = Color3.fromRGB(24, 24, 37), Main = Color3.fromRGB(30, 30, 46),
-        Card = Color3.fromRGB(41, 42, 61), Accent = Color3.fromRGB(203, 166, 247),
-        Outline = Color3.fromRGB(69, 71, 90), FontColor = Color3.fromRGB(205, 214, 244),
-        MutedFont = Color3.fromRGB(147, 153, 178),
-    },
-    ["Midnight Espresso"] = {
-        Background = Color3.fromRGB(20, 15, 12), Main = Color3.fromRGB(28, 21, 17),
-        Card = Color3.fromRGB(37, 28, 23), Accent = Color3.fromRGB(245, 158, 11),
-        Outline = Color3.fromRGB(66, 49, 39), FontColor = Color3.fromRGB(248, 238, 228),
-        MutedFont = Color3.fromRGB(176, 152, 134),
-    },
-    ["Deep Ocean"] = {
-        Background = Color3.fromRGB(10, 18, 28), Main = Color3.fromRGB(14, 25, 38),
-        Card = Color3.fromRGB(20, 34, 52), Accent = Color3.fromRGB(56, 189, 248),
-        Outline = Color3.fromRGB(36, 62, 92), FontColor = Color3.fromRGB(228, 244, 255),
-        MutedFont = Color3.fromRGB(130, 166, 198),
-    },
-    ["Strawberry Milk"] = {
-        Background = Color3.fromRGB(26, 18, 22), Main = Color3.fromRGB(34, 24, 29),
-        Card = Color3.fromRGB(44, 31, 38), Accent = Color3.fromRGB(251, 146, 178),
-        Outline = Color3.fromRGB(78, 52, 64), FontColor = Color3.fromRGB(255, 240, 245),
-        MutedFont = Color3.fromRGB(190, 154, 168),
-    },
-}
+local function getThemePalette()
+    return {
+        Background = Library:GetSchemeColor("BackgroundColor"),
+        Main = Library:GetSchemeColor("MainColor"),
+        Card = Library:GetSchemeColor("SurfaceColor"),
+        Accent = Library:GetSchemeColor("AccentColor"),
+        Outline = Library:GetSchemeColor("OutlineColor"),
+        FontColor = Library:GetSchemeColor("FontColor"),
+        MutedFont = Library:GetSchemeColor("MutedFontColor"),
+    }
+end
 
-local function applyTheme(themeName)
-    local t = THEMES[themeName] or THEMES["Graphite Silver"]
-    S.ui.theme = THEMES[themeName] and themeName or "Graphite Silver"
-    pcall(function()
-        if type(Library.Scheme) == "table" then
-            Library.Scheme.BackgroundColor = t.Background
-            Library.Scheme.MainColor       = t.Main
-            Library.Scheme.AccentColor     = t.Accent
-            Library.Scheme.OutlineColor    = t.Outline
-            Library.Scheme.FontColor       = t.FontColor
-            Library.Scheme.DarkColor       = t.Background
-            Library.Scheme.WhiteColor      = t.FontColor
-            if type(Library.UpdateColorsUsingRegistry) == "function" then
-                Library:UpdateColorsUsingRegistry()
-            end
-        end
-    end)
+-- Custom HUDs share the native registry, including derived colors and theme reloads.
+local function bindThemeProperties(instance, properties)
+    Library:AddToRegistry(instance, properties)
+    for property, key in pairs(properties) do
+        instance[property] = Library:GetSchemeColor(key)
+    end
+    regConn(instance.Destroying:Connect(function()
+        Library:RemoveFromRegistry(instance)
+    end))
+    return instance
 end
 
 local function notify(title, text, dur)
@@ -2233,8 +2223,8 @@ ClientCtx.resetGroundedMovement = function()
 end
 ClientCtx.clearMovementOwners = clearMovementOwners
 ClientCtx.ELD            = ELD
-ClientCtx.THEMES         = THEMES
-ClientCtx.applyTheme     = applyTheme
+ClientCtx.getThemePalette = getThemePalette
+ClientCtx.bindThemeProperties = bindThemeProperties
 ClientCtx.notify         = notify
 ClientCtx.isAliveEpoch   = isAliveEpoch
 ClientCtx.regConn        = regConn

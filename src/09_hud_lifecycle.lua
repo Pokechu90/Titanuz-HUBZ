@@ -54,9 +54,45 @@ do
     end
 
     -- ========================================================================
-    -- 2. SERVER HOP & REJOIN
+    -- 2. SERVER HOP, REJOIN, AUTO RECONNECT & AUTO PICK SLOT
     -- ========================================================================
+    local GuiService = game:GetService("GuiService")
+    local queueOnTeleportFn = queue_on_teleport
+        or queueonteleport
+        or (syn and syn.queue_on_teleport)
+        or (fluxus and fluxus.queue_on_teleport)
+    local reconnectQueued = false
+    local reconnectInProgress = false
+    local reconnectAttempt = 0
+    local autoSlotRunning = false
+    local autoSlotDoneThisBoot = false
+
+    local function buildReexecPayload()
+        local file = (ClientCtx.Edition == "Free") and "main_free.lua" or "main.lua"
+        return ([[
+if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(1.5)
+local nonce = tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
+local url = "https://raw.githubusercontent.com/bevankeren/eldforge/refs/heads/main/%s?cache=" .. nonce
+local ok, src = pcall(function() return game:HttpGet(url) end)
+if ok and type(src) == "string" and #src > 0 then
+    local fn = loadstring(src, "@Fluffy/%s")
+    if fn then fn() end
+end
+]]):format(file, file)
+    end
+
+    function ClientCtx.queueReexecOnTeleport()
+        if not (S.session and S.session.autoReexec) then return false end
+        if type(queueOnTeleportFn) ~= "function" then return false end
+        if reconnectQueued then return true end
+        local ok = pcall(queueOnTeleportFn, buildReexecPayload())
+        if ok then reconnectQueued = true end
+        return ok
+    end
+
     function ClientCtx.rejoinServer()
+        ClientCtx.queueReexecOnTeleport()
         notify("Server", "Rejoining current server...", 3)
         pcall(function()
             TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
@@ -64,6 +100,7 @@ do
     end
 
     function ClientCtx.hopServer()
+        ClientCtx.queueReexecOnTeleport()
         notify("Server Hop", "Searching for an open public server...", 3.5)
         local th = task.spawn(function()
             if not isAliveEpoch() then return end
@@ -97,6 +134,227 @@ do
         end)
         if type(ClientCtx.regTask) == "function" then ClientCtx.regTask(th) end
     end
+
+    local function triggerAutoReconnect(reason)
+        if not isAliveEpoch() then return end
+        if not (S.session and S.session.autoReconnect) then return end
+        if reconnectInProgress then return end
+        reconnectInProgress = true
+        reconnectAttempt = 0
+
+        local msg = tostring(reason or "Disconnected")
+        ClientCtx.sendWebhook("Auto Reconnect", ("Triggered (%s). Reconnecting in %ds..."):format(msg, math.max(1, tonumber(S.session.reconnectDelay) or 3)), 16753920)
+
+        local th = task.spawn(function()
+            while isAliveEpoch() and S.session and S.session.autoReconnect do
+                reconnectAttempt = reconnectAttempt + 1
+                ClientCtx.queueReexecOnTeleport()
+                local delaySec = math.max(1, tonumber(S.session.reconnectDelay) or 3)
+                if reconnectAttempt == 1 then
+                    task.wait(delaySec)
+                else
+                    task.wait(math.max(4, delaySec))
+                end
+                if not isAliveEpoch() or not (S.session and S.session.autoReconnect) then break end
+
+                local mode = tostring(S.session.reconnectMode or "Same Server")
+                local okTp = false
+                if mode == "Same Server" and reconnectAttempt == 1 and type(game.JobId) == "string" and game.JobId ~= "" then
+                    okTp = pcall(function()
+                        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+                    end)
+                end
+                if not okTp then
+                    pcall(function()
+                        TeleportService:Teleport(game.PlaceId, LocalPlayer)
+                    end)
+                end
+            end
+            reconnectInProgress = false
+        end)
+        if type(ClientCtx.regTask) == "function" then ClientCtx.regTask(th) end
+    end
+
+    -- Hook Roblox disconnect/kick error prompt & TeleportInitFailed
+    pcall(function()
+        regConn(GuiService.ErrorMessageChanged:Connect(function(errMsg)
+            if not isAliveEpoch() then return end
+            if type(errMsg) == "string" and errMsg ~= "" then
+                triggerAutoReconnect(errMsg)
+            end
+        end))
+    end)
+
+    pcall(function()
+        regConn(TeleportService.TeleportInitFailed:Connect(function(plr, tpResult, errMsg)
+            if not isAliveEpoch() or plr ~= LocalPlayer then return end
+            if not (S.session and S.session.autoReconnect) then return end
+            if reconnectInProgress then
+                -- Let the retry loop fall back to public Teleport(PlaceId)
+                return
+            end
+            triggerAutoReconnect("TeleportInitFailed: " .. tostring(tpResult or errMsg or "unknown"))
+        end))
+    end)
+
+    pcall(function()
+        local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
+        local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
+        if overlay then
+            if overlay:FindFirstChild("ErrorPrompt") then
+                triggerAutoReconnect("ErrorPrompt")
+            end
+            regConn(overlay.ChildAdded:Connect(function(ch)
+                if not isAliveEpoch() then return end
+                if ch and ch.Name == "ErrorPrompt" then
+                    triggerAutoReconnect("ErrorPrompt")
+                end
+            end))
+        end
+    end)
+
+    -- Auto Pick Slot & Auto Deploy (verified against DataSlotSelectionController & MainMenuController)
+    local function getEldforgeMenuModules()
+        local mods = ReplicatedStorage:FindFirstChild("Modules")
+        local sharedMods = mods and mods:FindFirstChild("Shared")
+        if not sharedMods then return nil, nil, nil end
+        local okP, ProfileUtil = pcall(require, sharedMods.Common.ProfileUtil)
+        local okE, Events = pcall(require, sharedMods.Network.Events)
+        local okC, CombatUtils = pcall(require, sharedMods.Frameworks.CombatFramework.CombatUtils)
+        return (okP and ProfileUtil or nil), (okE and Events or nil), (okC and CombatUtils or nil)
+    end
+
+    function ClientCtx.isCharacterDeployed()
+        local _, _, CombatUtils = getEldforgeMenuModules()
+        if CombatUtils and type(CombatUtils.IsDeployed) == "function" then
+            local ok, res = pcall(function() return CombatUtils:IsDeployed(LocalPlayer.Character) end)
+            if ok then return res == true end
+        end
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        local hud = pg and pg:FindFirstChild("HUD")
+        local root = hud and hud:FindFirstChild("Root")
+        local menuHud = root and root:FindFirstChild("MenuHUD")
+        local mainMenu = menuHud and menuHud:FindFirstChild("MainMenu")
+        if mainMenu and mainMenu.Visible then return false end
+        return LocalPlayer.Character ~= nil and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") ~= nil
+    end
+
+    function ClientCtx.tryAutoPickSlot(forceRun)
+        if not isAliveEpoch() then return false, "unloaded" end
+        if not forceRun and not (S.session and S.session.autoPickSlot) then return false, "disabled" end
+        if autoSlotRunning then return false, "busy" end
+        if ClientCtx.isCharacterDeployed() then
+            autoSlotDoneThisBoot = true
+            return true, "already_deployed"
+        end
+
+        autoSlotRunning = true
+        local okRun, resA, resB = pcall(function()
+            local ProfileUtil, Events, CombatUtils
+            local tWait = os.clock()
+            while isAliveEpoch() and (os.clock() - tWait) < 15 do
+                ProfileUtil, Events, CombatUtils = getEldforgeMenuModules()
+                if ProfileUtil and Events and CombatUtils then break end
+                task.wait(0.25)
+            end
+            if not (ProfileUtil and Events and CombatUtils) then
+                return false, "modules_missing"
+            end
+            if CombatUtils:IsDeployed(LocalPlayer.Character) then
+                return true, "already_deployed"
+            end
+
+            -- Wait for SlotID value object to replicate
+            local slotIdObj = nil
+            local tSlotWait = os.clock()
+            while isAliveEpoch() and (os.clock() - tSlotWait) < 12 do
+                local okObj, obj = pcall(function() return ProfileUtil:GetObj(LocalPlayer, { "SlotID" }) end)
+                if okObj and obj then slotIdObj = obj; break end
+                task.wait(0.25)
+            end
+
+            local desired = tostring((S.session and S.session.slotChoice) or "slot_1")
+            if desired ~= "Last Used" and desired ~= "" then
+                local curSlot = slotIdObj and tostring(slotIdObj.Value or "") or ""
+                if curSlot ~= desired then
+                    notify("Auto Slot", ("Selecting %s..."):format(desired), 2.5)
+                    pcall(function() Events.Server:Fire("DataRepositoryServer", desired) end)
+                    local tSel = os.clock()
+                    local refired = false
+                    while isAliveEpoch() and (os.clock() - tSel) < 6 do
+                        if slotIdObj and tostring(slotIdObj.Value or "") == desired then break end
+                        if not refired and (os.clock() - tSel) >= 2.5 then
+                            refired = true
+                            pcall(function() Events.Server:Fire("DataRepositoryServer", desired) end)
+                        end
+                        task.wait(0.15)
+                    end
+                end
+            end
+
+            if not (S.session and S.session.autoDeploy) then
+                return true, "slot_selected"
+            end
+
+            task.wait(0.35)
+            if not isAliveEpoch() then return false, "unloaded" end
+            if CombatUtils:IsDeployed(LocalPlayer.Character) then
+                return true, "already_deployed"
+            end
+
+            notify("Auto Slot", "Deploying character...", 2.5)
+            -- Prefer the game's MainMenuController.Deploy() so camera, audio, and UIStateManager transition cleanly
+            local deployedViaCtrl = false
+            local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+            local hud = pg and pg:FindFirstChild("HUD")
+            local ui = hud and hud:FindFirstChild("UI")
+            local menuCtrls = ui and ui:FindFirstChild("MenuControllers")
+            local mmMod = menuCtrls and menuCtrls:FindFirstChild("MainMenuController")
+            if mmMod and mmMod:IsA("ModuleScript") then
+                local okReq, mmCtrl = pcall(require, mmMod)
+                if okReq and type(mmCtrl) == "table" and type(mmCtrl.Deploy) == "function" then
+                    deployedViaCtrl = pcall(mmCtrl.Deploy)
+                end
+            end
+
+            local tDep = os.clock()
+            local fallbackFired = false
+            while isAliveEpoch() and (os.clock() - tDep) < 12 do
+                if CombatUtils:IsDeployed(LocalPlayer.Character) then
+                    return true, "deployed"
+                end
+                if (not deployedViaCtrl or (os.clock() - tDep) >= 4.0) and not fallbackFired then
+                    fallbackFired = true
+                    pcall(function() Events.Server:Fire("DeployServer") end)
+                end
+                task.wait(0.2)
+            end
+
+            return CombatUtils:IsDeployed(LocalPlayer.Character) == true, "timeout"
+        end)
+        autoSlotRunning = false
+        if okRun and resA then
+            autoSlotDoneThisBoot = true
+            return true, resB
+        end
+        return false, okRun and resB or tostring(resA)
+    end
+
+    spawnLoop("AutoSlotWatcher", function()
+        if autoSlotDoneThisBoot then
+            task.wait(2.0)
+            return
+        end
+        if S.session and S.session.autoPickSlot and not ClientCtx.isCharacterDeployed() then
+            ClientCtx.tryAutoPickSlot(false)
+            task.wait(1.5)
+            return
+        end
+        if ClientCtx.isCharacterDeployed() then
+            autoSlotDoneThisBoot = true
+        end
+        task.wait(0.75)
+    end)
 
     -- ========================================================================
     -- 3. PROMO CODE REDEEMER
@@ -240,16 +498,16 @@ do
         frame.Name = "RadarCard"
         frame.Size = UDim2.fromOffset(186, 214)
         frame.Position = UDim2.new(1, -206, 0, 90)
-        frame.BackgroundColor3 = Color3.fromRGB(16, 17, 21)
+        ClientCtx.bindThemeProperties(frame, { BackgroundColor3 = "MainColor" })
         frame.BackgroundTransparency = 0.08
         frame.BorderSizePixel = 0
         frame.Parent = sg
         Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-        Instance.new("UIStroke", frame).Color = Color3.fromRGB(52, 56, 68)
+        ClientCtx.bindThemeProperties(Instance.new("UIStroke", frame), { Color = "OutlineColor" })
 
         local header = Instance.new("Frame")
         header.Size = UDim2.new(1, 0, 0, 24)
-        header.BackgroundColor3 = Color3.fromRGB(24, 26, 33)
+        ClientCtx.bindThemeProperties(header, { BackgroundColor3 = "SurfaceColor" })
         header.BorderSizePixel = 0
         header.Parent = frame
         Instance.new("UICorner", header).CornerRadius = UDim.new(0, 8)
@@ -260,7 +518,7 @@ do
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
         title.TextSize = 10
-        title.TextColor3 = Color3.fromRGB(225, 228, 240)
+        ClientCtx.bindThemeProperties(title, { TextColor3 = "FontColor" })
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.Text = "RADAR · PLAYERS & BOSSES"
         title.Parent = header
@@ -287,19 +545,19 @@ do
         radarCanvas = Instance.new("Frame")
         radarCanvas.Position = UDim2.fromOffset(8, 28)
         radarCanvas.Size = UDim2.fromOffset(170, 162)
-        radarCanvas.BackgroundColor3 = Color3.fromRGB(11, 12, 16)
+        ClientCtx.bindThemeProperties(radarCanvas, { BackgroundColor3 = "BackgroundColor" })
         radarCanvas.BorderSizePixel = 0
         radarCanvas.ClipsDescendants = true
         radarCanvas.Parent = frame
         Instance.new("UICorner", radarCanvas).CornerRadius = UDim.new(0, 6)
         local ring = Instance.new("UIStroke", radarCanvas)
-        ring.Color = Color3.fromRGB(40, 44, 54)
+        ClientCtx.bindThemeProperties(ring, { Color = "OutlineColor" })
 
         local centerDot = Instance.new("Frame")
         centerDot.AnchorPoint = Vector2.new(0.5, 0.5)
         centerDot.Position = UDim2.fromScale(0.5, 0.5)
         centerDot.Size = UDim2.fromOffset(7, 7)
-        centerDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        ClientCtx.bindThemeProperties(centerDot, { BackgroundColor3 = "AccentColor" })
         centerDot.BorderSizePixel = 0
         centerDot.ZIndex = 5
         centerDot.Parent = radarCanvas
@@ -311,7 +569,7 @@ do
         radarCoordsLbl.BackgroundTransparency = 1
         radarCoordsLbl.Font = Enum.Font.Code
         radarCoordsLbl.TextSize = 10
-        radarCoordsLbl.TextColor3 = Color3.fromRGB(160, 168, 182)
+        ClientCtx.bindThemeProperties(radarCoordsLbl, { TextColor3 = "MutedFontColor" })
         radarCoordsLbl.Text = "X:0 Y:0 Z:0"
         radarCoordsLbl.Parent = frame
 
@@ -508,11 +766,14 @@ do
         pcall(function()
             local lib = ClientCtx.Library
             if type(lib) == "table" then
-                -- Destroy ScreenGui first so UI is never left orphaned if Library:Unload() yields or errors
-                if lib.ScreenGui then
+                -- Destroy both ScreenGuis first so UI/overlays are never left orphaned if Library:Unload() yields or errors
+                if lib.ScreenGui and lib.Unloaded ~= true then
                     pcall(function() lib.ScreenGui:Destroy() end)
                 end
-                if type(lib.Unload) == "function" then
+                if lib.OverlayScreenGui and lib.Unloaded ~= true then
+                    pcall(function() lib.OverlayScreenGui:Destroy() end)
+                end
+                if type(lib.Unload) == "function" and lib.Unloaded ~= true then
                     if ClientCtx.UnloadMode == "reexec" then
                         -- Detach asynchronously on re-exec so a yielding Library:Unload() cannot stall boot
                         task.spawn(function() pcall(function() lib:Unload() end) end)
@@ -575,4 +836,12 @@ do
         }
         ClientCtx.Unloading = false
     end
+
+    -- The library can unload from its own controls; run the same hub cleanup once.
+    -- Library.Unloaded is already true during this callback, preventing recursion.
+    ClientCtx.Library:OnUnload(function()
+        if not ClientCtx.Unloaded and not ClientCtx.Unloading then
+            ClientCtx.Unload({ fromLibrary = true })
+        end
+    end)
 end

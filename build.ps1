@@ -306,7 +306,7 @@ $BindMultiCount = 0
 $DepBoxCount = 0
 if (Test-Path $UiPath) {
     $UiText = [System.IO.File]::ReadAllText($UiPath, $Utf8NoBom)
-    $TabCount = ([regex]::Matches($UiText, '\bcat\w+:AddTab\(')).Count
+    $TabCount = ([regex]::Matches($UiText, ':AddSubTab\(')).Count
     $ToggleCount = ([regex]::Matches($UiText, ':AddToggle\(')).Count
     $BindMultiCount = ([regex]::Matches($UiText, '\bbindMulti\(')).Count
     $DepBoxCount = ([regex]::Matches($UiText, ':AddDependencyBox\(')).Count

@@ -2176,10 +2176,49 @@ do (function()
     local lastTierWarnAt = 0
     local gatherAnchorIdx = 0
 
+    local MINE_AREA_PRESETS = {
+        ["Glimmerdeep Cavern"] = { pos = Vector3.new(-1080, 77, -225), radius = 220, indoor = true },
+        ["Silvervein Mine"]    = { pos = Vector3.new(-270, 54, 1905),  radius = 220, indoor = true },
+        ["Goblin Warrens"]     = { pos = Vector3.new(1135, -88, -595), radius = 280, indoor = false },
+        ["Hearthvale East"]    = { pos = Vector3.new(1860, -83, -490), radius = 220, indoor = false },
+        ["Gloomfen North"]     = { pos = Vector3.new(-1000, 77, 640),  radius = 180, indoor = false },
+        ["Fangwood Ridge"]     = { pos = Vector3.new(1920, 48, 1650),  radius = 450, indoor = false },
+        ["Hearthvale"]         = { pos = Vector3.new(1511, -60, 83),   radius = 450, indoor = false },
+    }
+
+    function ClientCtx.setMineAnchorFromCurrent()
+        local hrp = getHRP()
+        if not hrp then return nil end
+        S.gather.mineAnchorPos = hrp.Position
+        return hrp.Position
+    end
+
+    local function getMineAreaConstraint()
+        local area = tostring((S.gather and S.gather.mineArea) or "All Areas")
+        if area == "" or area == "All Areas" then
+            return nil, nil, nil, false
+        end
+        local rad = math.max(50, tonumber(S.gather.mineAreaRadius) or 220)
+        if area == "Current Area" then
+            if typeof(S.gather.mineAnchorPos) ~= "Vector3" then
+                local hrp = getHRP()
+                if hrp then S.gather.mineAnchorPos = hrp.Position end
+            end
+            if typeof(S.gather.mineAnchorPos) ~= "Vector3" then
+                return nil, nil, nil, false
+            end
+            return S.gather.mineAnchorPos, rad, "Current Area", true
+        end
+        local preset = MINE_AREA_PRESETS[area]
+        if not preset then return nil, nil, nil, false end
+        return preset.pos, rad, area, preset.indoor == true
+    end
+
     local function collectGatherTargets(ignoreScanRange)
         local myPos = getHRP() and getHRP().Position
         if not myPos then return {}, nil end
         local maxD = ignoreScanRange and math.huge or (tonumber(S.gather.scanRange) or 1500)
+        local mineAreaPos, mineAreaRad = getMineAreaConstraint()
         local now = os.clock()
         local list = {}
         local skipReason = nil
@@ -2189,7 +2228,11 @@ do (function()
             local pos = getPromptWorldPos(pp, inst)
             if not pos then return end
             local d = (pos - myPos).Magnitude
-            if d > maxD then return end
+            if kind == "Ore" and mineAreaPos ~= nil then
+                if (pos - mineAreaPos).Magnitude > mineAreaRad then return end
+            elseif d > maxD then
+                return
+            end
 
             local allowed, reason = canGatherNode(kind, inst)
             if not allowed then
@@ -2445,10 +2488,10 @@ do (function()
             task.wait(0.35)
             return
         end
-        if not isLocalAlive() then
+        if not isLocalAlive() or (type(ClientCtx.isCharacterDeployed) == "function" and not ClientCtx.isCharacterDeployed()) then
             setGatherStealth(false)
-            QS.gatherStatus = "Dead / Respawning"
-            task.wait(0.3)
+            QS.gatherStatus = "Dead / Menu"
+            task.wait(0.35)
             return
         end
 
@@ -2477,7 +2520,9 @@ do (function()
                 return
             end
 
+            local mineAreaPos, mineAreaRad, mineAreaName, mineAreaIndoor = getMineAreaConstraint()
             -- StreamingEnabled fallback: move toward a known biome anchor matching selected tree/ore filters
+            -- When Mining Area lock is active, NEVER hop to cross-map ore anchors!
             local anchors = {}
             if S.gather.chopEnabled and hasSelectedFilter(S.gather.treeTargets) then
                 for cat, on in pairs(S.gather.treeTargets) do
@@ -2486,7 +2531,7 @@ do (function()
                     end
                 end
             end
-            if S.gather.mineEnabled and hasSelectedFilter(S.gather.oreTargets) then
+            if S.gather.mineEnabled and mineAreaPos == nil and hasSelectedFilter(S.gather.oreTargets) then
                 for ore, on in pairs(S.gather.oreTargets) do
                     if on and RESOURCE_ZONE_ANCHORS[ore] then
                         for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[ore]) do table.insert(anchors, pos) end
@@ -2513,6 +2558,21 @@ do (function()
                     task.wait(0.4)
                     return
                 end
+            elseif S.gather.mineEnabled and mineAreaPos ~= nil then
+                local hrpCur = getHRP()
+                local stayThreshold = math.min(mineAreaRad * 0.75, 140)
+                if hrpCur and (hrpCur.Position - mineAreaPos).Magnitude > stayThreshold then
+                    QS.gatherStatus = ("Traveling -> %s (%.0fm)"):format(mineAreaName, (hrpCur.Position - mineAreaPos).Magnitude)
+                    local targetY = mineAreaIndoor and (mineAreaPos.Y + 2) or (findGroundY(mineAreaPos.X, mineAreaPos.Z, mineAreaPos.Y + 40) + 2)
+                    moveToCFrame(CFrame.new(mineAreaPos.X, targetY, mineAreaPos.Z), not S.gather.glideNodes, function()
+                        return S.gather.enabled and not isGuardPaused()
+                    end)
+                    task.wait(0.4)
+                    return
+                end
+                QS.gatherStatus = ("Waiting respawn (%s)"):format(mineAreaName)
+                task.wait(0.6)
+                return
             end
 
             QS.gatherStatus = "Scanning (no nodes)"

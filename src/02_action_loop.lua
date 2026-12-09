@@ -1833,7 +1833,7 @@ do (function()
             task.wait(0.2)
             return
         end
-        if not isLocalAlive() then
+        if not isLocalAlive() or (type(ClientCtx.isCharacterDeployed) == "function" and not ClientCtx.isCharacterDeployed()) then
             clearCombatHold()
             task.wait(0.3)
             return

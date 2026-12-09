@@ -154,6 +154,8 @@ do
                     or ch:GetAttribute("FluffyHubOwner") == "Eldforge"
                     or ch.Name == "BeverlyLib"
                     or ch.Name == "Obsidian"
+                    or ch.Name == "ObsidianOverlay"
+                    or ch.Name == "ObsidianLoading"
                 ) then
                     pcall(function() ch:Destroy() end)
                 end
@@ -162,43 +164,70 @@ do
     end
 end
 
--- Load ClientUI & SaveManager
-local Library, SaveManager
+-- Load the canonical BeverlyLIB and both addons; re-exec always tries HTTP first.
+local Library, ThemeManager, SaveManager
 do
-    local LIB_URL = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/main/Library.lua"
-    local SM_URL  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/main/addons/SaveManager.lua"
+    local LIB_REPO = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/refs/heads/main/"
+    local LIB_PIN  = "https://raw.githubusercontent.com/bevankeren/BeverlyLIB/b2dc65c/"
+    local LIB_REV  = "b2dc65c"
+    if type(_G.__ClientUISrcCacheByUrl) ~= "table" then
+        _G.__ClientUISrcCacheByUrl = {}
+    end
+    local sourceCache = _G.__ClientUISrcCacheByUrl
 
-    local function safeFetchCode(url, fallbackPath, cacheKey)
-        if cacheKey and type(_G[cacheKey]) == "string" and #_G[cacheKey] > 200 then
-            return _G[cacheKey]
-        end
+    local function safeFetchCode(url, fallbackPath)
         local ok, src = pcall(function() return game:HttpGet(url) end)
         if ok and type(src) == "string" and #src > 200 then
-            if cacheKey then _G[cacheKey] = src end
+            sourceCache[url] = src
             return src
         end
-        if type(isfile) == "function" and type(readfile) == "function" and fallbackPath and isfile(fallbackPath) then
+        -- Memory/disk are offline fallbacks, never an override for a fresh response.
+        local cached = sourceCache[url]
+        if type(cached) == "string" and #cached > 200 then return cached end
+        if type(readfile) == "function" and fallbackPath then
             local okF, fsrc = pcall(readfile, fallbackPath)
             if okF and type(fsrc) == "string" and #fsrc > 200 then
-                if cacheKey then _G[cacheKey] = fsrc end
+                sourceCache[url] = fsrc
                 return fsrc
             end
         end
         return nil
     end
 
-    local libSrc = safeFetchCode(LIB_URL, "ClientUI/Library.lua", "__ClientUISrcCache")
+    local libSrc = safeFetchCode(LIB_REPO .. "Library.lua?v=" .. LIB_REV, "ClientUI/Library.lua")
+    if type(libSrc) == "string" and not libSrc:find("ObsidianOverlay", 1, true) then
+        local pinSrc = safeFetchCode(LIB_PIN .. "Library.lua", nil)
+        if type(pinSrc) == "string" and #pinSrc > 200 then
+            libSrc = pinSrc
+        end
+    end
     assert(libSrc, "[Fluffy Eldforge] Failed to load UI Library.lua")
     Library = loadstring(libSrc)()
     assert(type(Library) == "table", "[Fluffy Eldforge] UI Library returned invalid table")
 
-    local smSrc = safeFetchCode(SM_URL, "ClientUI/addons/SaveManager.lua", "__ClientSMSrcCache")
-    if smSrc then
-        local okSm, mod = pcall(function() return loadstring(smSrc)() end)
-        if okSm and type(mod) == "table" then
-            SaveManager = mod
+    local function loadAddon(path)
+        local src = safeFetchCode(LIB_REPO .. path .. "?v=" .. LIB_REV, "ClientUI/" .. path)
+        if not src then
+            src = safeFetchCode(LIB_PIN .. path, nil)
         end
+        if not src then
+            warn("[Fluffy Eldforge] Failed to load optional addon " .. path)
+            return nil
+        end
+        local chunk, compileError = loadstring(src)
+        if not chunk then
+            warn("[Fluffy Eldforge] Invalid addon " .. path .. ": " .. tostring(compileError))
+            return nil
+        end
+        local okAddon, mod = pcall(chunk)
+        if not okAddon or type(mod) ~= "table" then
+            warn("[Fluffy Eldforge] Failed to initialize addon " .. path .. ": " .. tostring(mod))
+            return nil
+        end
+        return mod
     end
+    ThemeManager = loadAddon("addons/ThemeManager.lua")
+    SaveManager = loadAddon("addons/SaveManager.lua")
 end
 
 -- ============================================================================
@@ -245,6 +274,7 @@ local ClientCtx = {
     Cleanups      = {},
     Toggles       = {},
     Library       = Library,
+    ThemeManager  = ThemeManager,
     SaveManager   = SaveManager,
     Window        = nil,
 }
@@ -478,6 +508,18 @@ local S = {
         scanRange      = 1500,
         glideNodes     = true,
         stealthUnder   = false,
+        mineArea       = "All Areas", -- All Areas | Current Area | Glimmerdeep Cavern | Silvervein Mine | Goblin Warrens | Hearthvale East | Gloomfen North | Fangwood Ridge | Hearthvale
+        mineAreaRadius = 220,
+        mineAnchorPos  = nil,
+    },
+    session = {
+        autoReconnect  = false,
+        reconnectMode  = "Same Server", -- Same Server | Public Server
+        reconnectDelay = 3,
+        autoReexec     = true,
+        autoPickSlot   = false,
+        slotChoice     = "slot_1",      -- slot_1 .. slot_5 | Last Used
+        autoDeploy     = true,
     },
     fish = {
         enabled        = false,
@@ -547,7 +589,7 @@ local S = {
         fpsBoost       = false,
     },
     ui = {
-        theme          = "Graphite Silver",
+        theme          = "Default",
         bgOpacity      = 0.08,
         notifySide     = "Right",
         safeGlide      = true,
@@ -559,82 +601,30 @@ local S = {
 }
 
 -- ============================================================================
--- COLOR THEMES (PARITY WITH FOUR BLUES + BEVERLYLIB)
+-- LIVE BEVERLYLIB PALETTE (THEME MANAGER OWNS ALL COLOR MUTATIONS)
 -- ============================================================================
-local THEMES = {
-    ["Graphite Silver"] = {
-        Background = Color3.fromRGB(16, 17, 20), Main = Color3.fromRGB(22, 24, 29),
-        Card = Color3.fromRGB(28, 30, 36), Accent = Color3.fromRGB(210, 214, 224),
-        Outline = Color3.fromRGB(48, 52, 62), FontColor = Color3.fromRGB(238, 240, 246),
-        MutedFont = Color3.fromRGB(150, 156, 170),
-    },
-    ["Moss + Lime"] = {
-        Background = Color3.fromRGB(13, 18, 15), Main = Color3.fromRGB(19, 26, 21),
-        Card = Color3.fromRGB(25, 34, 27), Accent = Color3.fromRGB(163, 230, 53),
-        Outline = Color3.fromRGB(45, 62, 50), FontColor = Color3.fromRGB(236, 245, 238),
-        MutedFont = Color3.fromRGB(145, 168, 150),
-    },
-    ["Legacy Mono"] = {
-        Background = Color3.fromRGB(12, 12, 12), Main = Color3.fromRGB(18, 18, 18),
-        Card = Color3.fromRGB(26, 26, 26), Accent = Color3.fromRGB(245, 245, 245),
-        Outline = Color3.fromRGB(46, 46, 46), FontColor = Color3.fromRGB(240, 240, 240),
-        MutedFont = Color3.fromRGB(152, 152, 152),
-    },
-    ["Obsidian Rose"] = {
-        Background = Color3.fromRGB(18, 14, 18), Main = Color3.fromRGB(25, 19, 24),
-        Card = Color3.fromRGB(33, 25, 31), Accent = Color3.fromRGB(244, 114, 182),
-        Outline = Color3.fromRGB(62, 42, 56), FontColor = Color3.fromRGB(248, 236, 244),
-        MutedFont = Color3.fromRGB(172, 142, 162),
-    },
-    ["Nordic Slate"] = {
-        Background = Color3.fromRGB(15, 19, 25), Main = Color3.fromRGB(21, 27, 35),
-        Card = Color3.fromRGB(28, 35, 45), Accent = Color3.fromRGB(125, 211, 252),
-        Outline = Color3.fromRGB(48, 60, 76), FontColor = Color3.fromRGB(234, 242, 250),
-        MutedFont = Color3.fromRGB(142, 162, 184),
-    },
-    ["Catppuccin Mocha"] = {
-        Background = Color3.fromRGB(24, 24, 37), Main = Color3.fromRGB(30, 30, 46),
-        Card = Color3.fromRGB(41, 42, 61), Accent = Color3.fromRGB(203, 166, 247),
-        Outline = Color3.fromRGB(69, 71, 90), FontColor = Color3.fromRGB(205, 214, 244),
-        MutedFont = Color3.fromRGB(147, 153, 178),
-    },
-    ["Midnight Espresso"] = {
-        Background = Color3.fromRGB(20, 15, 12), Main = Color3.fromRGB(28, 21, 17),
-        Card = Color3.fromRGB(37, 28, 23), Accent = Color3.fromRGB(245, 158, 11),
-        Outline = Color3.fromRGB(66, 49, 39), FontColor = Color3.fromRGB(248, 238, 228),
-        MutedFont = Color3.fromRGB(176, 152, 134),
-    },
-    ["Deep Ocean"] = {
-        Background = Color3.fromRGB(10, 18, 28), Main = Color3.fromRGB(14, 25, 38),
-        Card = Color3.fromRGB(20, 34, 52), Accent = Color3.fromRGB(56, 189, 248),
-        Outline = Color3.fromRGB(36, 62, 92), FontColor = Color3.fromRGB(228, 244, 255),
-        MutedFont = Color3.fromRGB(130, 166, 198),
-    },
-    ["Strawberry Milk"] = {
-        Background = Color3.fromRGB(26, 18, 22), Main = Color3.fromRGB(34, 24, 29),
-        Card = Color3.fromRGB(44, 31, 38), Accent = Color3.fromRGB(251, 146, 178),
-        Outline = Color3.fromRGB(78, 52, 64), FontColor = Color3.fromRGB(255, 240, 245),
-        MutedFont = Color3.fromRGB(190, 154, 168),
-    },
-}
+local function getThemePalette()
+    return {
+        Background = Library:GetSchemeColor("BackgroundColor"),
+        Main = Library:GetSchemeColor("MainColor"),
+        Card = Library:GetSchemeColor("SurfaceColor"),
+        Accent = Library:GetSchemeColor("AccentColor"),
+        Outline = Library:GetSchemeColor("OutlineColor"),
+        FontColor = Library:GetSchemeColor("FontColor"),
+        MutedFont = Library:GetSchemeColor("MutedFontColor"),
+    }
+end
 
-local function applyTheme(themeName)
-    local t = THEMES[themeName] or THEMES["Graphite Silver"]
-    S.ui.theme = THEMES[themeName] and themeName or "Graphite Silver"
-    pcall(function()
-        if type(Library.Scheme) == "table" then
-            Library.Scheme.BackgroundColor = t.Background
-            Library.Scheme.MainColor       = t.Main
-            Library.Scheme.AccentColor     = t.Accent
-            Library.Scheme.OutlineColor    = t.Outline
-            Library.Scheme.FontColor       = t.FontColor
-            Library.Scheme.DarkColor       = t.Background
-            Library.Scheme.WhiteColor      = t.FontColor
-            if type(Library.UpdateColorsUsingRegistry) == "function" then
-                Library:UpdateColorsUsingRegistry()
-            end
-        end
-    end)
+-- Custom HUDs share the native registry, including derived colors and theme reloads.
+local function bindThemeProperties(instance, properties)
+    Library:AddToRegistry(instance, properties)
+    for property, key in pairs(properties) do
+        instance[property] = Library:GetSchemeColor(key)
+    end
+    regConn(instance.Destroying:Connect(function()
+        Library:RemoveFromRegistry(instance)
+    end))
+    return instance
 end
 
 local function notify(title, text, dur)
@@ -2233,8 +2223,8 @@ ClientCtx.resetGroundedMovement = function()
 end
 ClientCtx.clearMovementOwners = clearMovementOwners
 ClientCtx.ELD            = ELD
-ClientCtx.THEMES         = THEMES
-ClientCtx.applyTheme     = applyTheme
+ClientCtx.getThemePalette = getThemePalette
+ClientCtx.bindThemeProperties = bindThemeProperties
 ClientCtx.notify         = notify
 ClientCtx.isAliveEpoch   = isAliveEpoch
 ClientCtx.regConn        = regConn
@@ -4246,7 +4236,7 @@ do (function()
             task.wait(0.2)
             return
         end
-        if not isLocalAlive() then
+        if not isLocalAlive() or (type(ClientCtx.isCharacterDeployed) == "function" and not ClientCtx.isCharacterDeployed()) then
             clearCombatHold()
             task.wait(0.3)
             return
@@ -11458,20 +11448,28 @@ do
         pcall(function() RunService:UnbindFromRenderStep(BIND_NAME) end)
     end)
 
-    function ClientCtx.toggleLockOnTarget()
-        S.lockon.enabled = not S.lockon.enabled
+    function ClientCtx.setLockOnEnabled(enabled)
+        S.lockon.enabled = enabled and true or false
         lastLockScanAt = 0
         if not S.lockon.enabled then
-            LockState.target = nil
-            LockState.targetName = "None"
-            LockState.aimPos = nil
-            LockState.dist = 0
-            LockState.hpPct = 0
+            if not S.lockon.silentAim then
+                LockState.target = nil
+                LockState.targetName = "None"
+                LockState.aimPos = nil
+                LockState.dist = 0
+                LockState.hpPct = 0
+            end
         else
             LockState.target = pickLockTarget()
         end
+    end
+
+    function ClientCtx.toggleLockOnTarget()
+        local nextState = not S.lockon.enabled
         if ClientCtx.Toggles.LockEnabled and ClientCtx.Toggles.LockEnabled.SetValue then
-            pcall(function() ClientCtx.Toggles.LockEnabled:SetValue(S.lockon.enabled) end)
+            pcall(function() ClientCtx.Toggles.LockEnabled:SetValue(nextState) end)
+        else
+            ClientCtx.setLockOnEnabled(nextState)
         end
     end
 
@@ -13715,10 +13713,49 @@ do (function()
     local lastTierWarnAt = 0
     local gatherAnchorIdx = 0
 
+    local MINE_AREA_PRESETS = {
+        ["Glimmerdeep Cavern"] = { pos = Vector3.new(-1080, 77, -225), radius = 220, indoor = true },
+        ["Silvervein Mine"]    = { pos = Vector3.new(-270, 54, 1905),  radius = 220, indoor = true },
+        ["Goblin Warrens"]     = { pos = Vector3.new(1135, -88, -595), radius = 280, indoor = false },
+        ["Hearthvale East"]    = { pos = Vector3.new(1860, -83, -490), radius = 220, indoor = false },
+        ["Gloomfen North"]     = { pos = Vector3.new(-1000, 77, 640),  radius = 180, indoor = false },
+        ["Fangwood Ridge"]     = { pos = Vector3.new(1920, 48, 1650),  radius = 450, indoor = false },
+        ["Hearthvale"]         = { pos = Vector3.new(1511, -60, 83),   radius = 450, indoor = false },
+    }
+
+    function ClientCtx.setMineAnchorFromCurrent()
+        local hrp = getHRP()
+        if not hrp then return nil end
+        S.gather.mineAnchorPos = hrp.Position
+        return hrp.Position
+    end
+
+    local function getMineAreaConstraint()
+        local area = tostring((S.gather and S.gather.mineArea) or "All Areas")
+        if area == "" or area == "All Areas" then
+            return nil, nil, nil, false
+        end
+        local rad = math.max(50, tonumber(S.gather.mineAreaRadius) or 220)
+        if area == "Current Area" then
+            if typeof(S.gather.mineAnchorPos) ~= "Vector3" then
+                local hrp = getHRP()
+                if hrp then S.gather.mineAnchorPos = hrp.Position end
+            end
+            if typeof(S.gather.mineAnchorPos) ~= "Vector3" then
+                return nil, nil, nil, false
+            end
+            return S.gather.mineAnchorPos, rad, "Current Area", true
+        end
+        local preset = MINE_AREA_PRESETS[area]
+        if not preset then return nil, nil, nil, false end
+        return preset.pos, rad, area, preset.indoor == true
+    end
+
     local function collectGatherTargets(ignoreScanRange)
         local myPos = getHRP() and getHRP().Position
         if not myPos then return {}, nil end
         local maxD = ignoreScanRange and math.huge or (tonumber(S.gather.scanRange) or 1500)
+        local mineAreaPos, mineAreaRad = getMineAreaConstraint()
         local now = os.clock()
         local list = {}
         local skipReason = nil
@@ -13728,7 +13765,11 @@ do (function()
             local pos = getPromptWorldPos(pp, inst)
             if not pos then return end
             local d = (pos - myPos).Magnitude
-            if d > maxD then return end
+            if kind == "Ore" and mineAreaPos ~= nil then
+                if (pos - mineAreaPos).Magnitude > mineAreaRad then return end
+            elseif d > maxD then
+                return
+            end
 
             local allowed, reason = canGatherNode(kind, inst)
             if not allowed then
@@ -13984,10 +14025,10 @@ do (function()
             task.wait(0.35)
             return
         end
-        if not isLocalAlive() then
+        if not isLocalAlive() or (type(ClientCtx.isCharacterDeployed) == "function" and not ClientCtx.isCharacterDeployed()) then
             setGatherStealth(false)
-            QS.gatherStatus = "Dead / Respawning"
-            task.wait(0.3)
+            QS.gatherStatus = "Dead / Menu"
+            task.wait(0.35)
             return
         end
 
@@ -14016,7 +14057,9 @@ do (function()
                 return
             end
 
+            local mineAreaPos, mineAreaRad, mineAreaName, mineAreaIndoor = getMineAreaConstraint()
             -- StreamingEnabled fallback: move toward a known biome anchor matching selected tree/ore filters
+            -- When Mining Area lock is active, NEVER hop to cross-map ore anchors!
             local anchors = {}
             if S.gather.chopEnabled and hasSelectedFilter(S.gather.treeTargets) then
                 for cat, on in pairs(S.gather.treeTargets) do
@@ -14025,7 +14068,7 @@ do (function()
                     end
                 end
             end
-            if S.gather.mineEnabled and hasSelectedFilter(S.gather.oreTargets) then
+            if S.gather.mineEnabled and mineAreaPos == nil and hasSelectedFilter(S.gather.oreTargets) then
                 for ore, on in pairs(S.gather.oreTargets) do
                     if on and RESOURCE_ZONE_ANCHORS[ore] then
                         for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[ore]) do table.insert(anchors, pos) end
@@ -14052,6 +14095,21 @@ do (function()
                     task.wait(0.4)
                     return
                 end
+            elseif S.gather.mineEnabled and mineAreaPos ~= nil then
+                local hrpCur = getHRP()
+                local stayThreshold = math.min(mineAreaRad * 0.75, 140)
+                if hrpCur and (hrpCur.Position - mineAreaPos).Magnitude > stayThreshold then
+                    QS.gatherStatus = ("Traveling -> %s (%.0fm)"):format(mineAreaName, (hrpCur.Position - mineAreaPos).Magnitude)
+                    local targetY = mineAreaIndoor and (mineAreaPos.Y + 2) or (findGroundY(mineAreaPos.X, mineAreaPos.Z, mineAreaPos.Y + 40) + 2)
+                    moveToCFrame(CFrame.new(mineAreaPos.X, targetY, mineAreaPos.Z), not S.gather.glideNodes, function()
+                        return S.gather.enabled and not isGuardPaused()
+                    end)
+                    task.wait(0.4)
+                    return
+                end
+                QS.gatherStatus = ("Waiting respawn (%s)"):format(mineAreaName)
+                task.wait(0.6)
+                return
             end
 
             QS.gatherStatus = "Scanning (no nodes)"
@@ -16880,9 +16938,45 @@ do
     end
 
     -- ========================================================================
-    -- 2. SERVER HOP & REJOIN
+    -- 2. SERVER HOP, REJOIN, AUTO RECONNECT & AUTO PICK SLOT
     -- ========================================================================
+    local GuiService = game:GetService("GuiService")
+    local queueOnTeleportFn = queue_on_teleport
+        or queueonteleport
+        or (syn and syn.queue_on_teleport)
+        or (fluxus and fluxus.queue_on_teleport)
+    local reconnectQueued = false
+    local reconnectInProgress = false
+    local reconnectAttempt = 0
+    local autoSlotRunning = false
+    local autoSlotDoneThisBoot = false
+
+    local function buildReexecPayload()
+        local file = (ClientCtx.Edition == "Free") and "main_free.lua" or "main.lua"
+        return ([[
+if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(1.5)
+local nonce = tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
+local url = "https://raw.githubusercontent.com/bevankeren/eldforge/refs/heads/main/%s?cache=" .. nonce
+local ok, src = pcall(function() return game:HttpGet(url) end)
+if ok and type(src) == "string" and #src > 0 then
+    local fn = loadstring(src, "@Fluffy/%s")
+    if fn then fn() end
+end
+]]):format(file, file)
+    end
+
+    function ClientCtx.queueReexecOnTeleport()
+        if not (S.session and S.session.autoReexec) then return false end
+        if type(queueOnTeleportFn) ~= "function" then return false end
+        if reconnectQueued then return true end
+        local ok = pcall(queueOnTeleportFn, buildReexecPayload())
+        if ok then reconnectQueued = true end
+        return ok
+    end
+
     function ClientCtx.rejoinServer()
+        ClientCtx.queueReexecOnTeleport()
         notify("Server", "Rejoining current server...", 3)
         pcall(function()
             TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
@@ -16890,6 +16984,7 @@ do
     end
 
     function ClientCtx.hopServer()
+        ClientCtx.queueReexecOnTeleport()
         notify("Server Hop", "Searching for an open public server...", 3.5)
         local th = task.spawn(function()
             if not isAliveEpoch() then return end
@@ -16923,6 +17018,227 @@ do
         end)
         if type(ClientCtx.regTask) == "function" then ClientCtx.regTask(th) end
     end
+
+    local function triggerAutoReconnect(reason)
+        if not isAliveEpoch() then return end
+        if not (S.session and S.session.autoReconnect) then return end
+        if reconnectInProgress then return end
+        reconnectInProgress = true
+        reconnectAttempt = 0
+
+        local msg = tostring(reason or "Disconnected")
+        ClientCtx.sendWebhook("Auto Reconnect", ("Triggered (%s). Reconnecting in %ds..."):format(msg, math.max(1, tonumber(S.session.reconnectDelay) or 3)), 16753920)
+
+        local th = task.spawn(function()
+            while isAliveEpoch() and S.session and S.session.autoReconnect do
+                reconnectAttempt = reconnectAttempt + 1
+                ClientCtx.queueReexecOnTeleport()
+                local delaySec = math.max(1, tonumber(S.session.reconnectDelay) or 3)
+                if reconnectAttempt == 1 then
+                    task.wait(delaySec)
+                else
+                    task.wait(math.max(4, delaySec))
+                end
+                if not isAliveEpoch() or not (S.session and S.session.autoReconnect) then break end
+
+                local mode = tostring(S.session.reconnectMode or "Same Server")
+                local okTp = false
+                if mode == "Same Server" and reconnectAttempt == 1 and type(game.JobId) == "string" and game.JobId ~= "" then
+                    okTp = pcall(function()
+                        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+                    end)
+                end
+                if not okTp then
+                    pcall(function()
+                        TeleportService:Teleport(game.PlaceId, LocalPlayer)
+                    end)
+                end
+            end
+            reconnectInProgress = false
+        end)
+        if type(ClientCtx.regTask) == "function" then ClientCtx.regTask(th) end
+    end
+
+    -- Hook Roblox disconnect/kick error prompt & TeleportInitFailed
+    pcall(function()
+        regConn(GuiService.ErrorMessageChanged:Connect(function(errMsg)
+            if not isAliveEpoch() then return end
+            if type(errMsg) == "string" and errMsg ~= "" then
+                triggerAutoReconnect(errMsg)
+            end
+        end))
+    end)
+
+    pcall(function()
+        regConn(TeleportService.TeleportInitFailed:Connect(function(plr, tpResult, errMsg)
+            if not isAliveEpoch() or plr ~= LocalPlayer then return end
+            if not (S.session and S.session.autoReconnect) then return end
+            if reconnectInProgress then
+                -- Let the retry loop fall back to public Teleport(PlaceId)
+                return
+            end
+            triggerAutoReconnect("TeleportInitFailed: " .. tostring(tpResult or errMsg or "unknown"))
+        end))
+    end)
+
+    pcall(function()
+        local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
+        local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
+        if overlay then
+            if overlay:FindFirstChild("ErrorPrompt") then
+                triggerAutoReconnect("ErrorPrompt")
+            end
+            regConn(overlay.ChildAdded:Connect(function(ch)
+                if not isAliveEpoch() then return end
+                if ch and ch.Name == "ErrorPrompt" then
+                    triggerAutoReconnect("ErrorPrompt")
+                end
+            end))
+        end
+    end)
+
+    -- Auto Pick Slot & Auto Deploy (verified against DataSlotSelectionController & MainMenuController)
+    local function getEldforgeMenuModules()
+        local mods = ReplicatedStorage:FindFirstChild("Modules")
+        local sharedMods = mods and mods:FindFirstChild("Shared")
+        if not sharedMods then return nil, nil, nil end
+        local okP, ProfileUtil = pcall(require, sharedMods.Common.ProfileUtil)
+        local okE, Events = pcall(require, sharedMods.Network.Events)
+        local okC, CombatUtils = pcall(require, sharedMods.Frameworks.CombatFramework.CombatUtils)
+        return (okP and ProfileUtil or nil), (okE and Events or nil), (okC and CombatUtils or nil)
+    end
+
+    function ClientCtx.isCharacterDeployed()
+        local _, _, CombatUtils = getEldforgeMenuModules()
+        if CombatUtils and type(CombatUtils.IsDeployed) == "function" then
+            local ok, res = pcall(function() return CombatUtils:IsDeployed(LocalPlayer.Character) end)
+            if ok then return res == true end
+        end
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        local hud = pg and pg:FindFirstChild("HUD")
+        local root = hud and hud:FindFirstChild("Root")
+        local menuHud = root and root:FindFirstChild("MenuHUD")
+        local mainMenu = menuHud and menuHud:FindFirstChild("MainMenu")
+        if mainMenu and mainMenu.Visible then return false end
+        return LocalPlayer.Character ~= nil and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") ~= nil
+    end
+
+    function ClientCtx.tryAutoPickSlot(forceRun)
+        if not isAliveEpoch() then return false, "unloaded" end
+        if not forceRun and not (S.session and S.session.autoPickSlot) then return false, "disabled" end
+        if autoSlotRunning then return false, "busy" end
+        if ClientCtx.isCharacterDeployed() then
+            autoSlotDoneThisBoot = true
+            return true, "already_deployed"
+        end
+
+        autoSlotRunning = true
+        local okRun, resA, resB = pcall(function()
+            local ProfileUtil, Events, CombatUtils
+            local tWait = os.clock()
+            while isAliveEpoch() and (os.clock() - tWait) < 15 do
+                ProfileUtil, Events, CombatUtils = getEldforgeMenuModules()
+                if ProfileUtil and Events and CombatUtils then break end
+                task.wait(0.25)
+            end
+            if not (ProfileUtil and Events and CombatUtils) then
+                return false, "modules_missing"
+            end
+            if CombatUtils:IsDeployed(LocalPlayer.Character) then
+                return true, "already_deployed"
+            end
+
+            -- Wait for SlotID value object to replicate
+            local slotIdObj = nil
+            local tSlotWait = os.clock()
+            while isAliveEpoch() and (os.clock() - tSlotWait) < 12 do
+                local okObj, obj = pcall(function() return ProfileUtil:GetObj(LocalPlayer, { "SlotID" }) end)
+                if okObj and obj then slotIdObj = obj; break end
+                task.wait(0.25)
+            end
+
+            local desired = tostring((S.session and S.session.slotChoice) or "slot_1")
+            if desired ~= "Last Used" and desired ~= "" then
+                local curSlot = slotIdObj and tostring(slotIdObj.Value or "") or ""
+                if curSlot ~= desired then
+                    notify("Auto Slot", ("Selecting %s..."):format(desired), 2.5)
+                    pcall(function() Events.Server:Fire("DataRepositoryServer", desired) end)
+                    local tSel = os.clock()
+                    local refired = false
+                    while isAliveEpoch() and (os.clock() - tSel) < 6 do
+                        if slotIdObj and tostring(slotIdObj.Value or "") == desired then break end
+                        if not refired and (os.clock() - tSel) >= 2.5 then
+                            refired = true
+                            pcall(function() Events.Server:Fire("DataRepositoryServer", desired) end)
+                        end
+                        task.wait(0.15)
+                    end
+                end
+            end
+
+            if not (S.session and S.session.autoDeploy) then
+                return true, "slot_selected"
+            end
+
+            task.wait(0.35)
+            if not isAliveEpoch() then return false, "unloaded" end
+            if CombatUtils:IsDeployed(LocalPlayer.Character) then
+                return true, "already_deployed"
+            end
+
+            notify("Auto Slot", "Deploying character...", 2.5)
+            -- Prefer the game's MainMenuController.Deploy() so camera, audio, and UIStateManager transition cleanly
+            local deployedViaCtrl = false
+            local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+            local hud = pg and pg:FindFirstChild("HUD")
+            local ui = hud and hud:FindFirstChild("UI")
+            local menuCtrls = ui and ui:FindFirstChild("MenuControllers")
+            local mmMod = menuCtrls and menuCtrls:FindFirstChild("MainMenuController")
+            if mmMod and mmMod:IsA("ModuleScript") then
+                local okReq, mmCtrl = pcall(require, mmMod)
+                if okReq and type(mmCtrl) == "table" and type(mmCtrl.Deploy) == "function" then
+                    deployedViaCtrl = pcall(mmCtrl.Deploy)
+                end
+            end
+
+            local tDep = os.clock()
+            local fallbackFired = false
+            while isAliveEpoch() and (os.clock() - tDep) < 12 do
+                if CombatUtils:IsDeployed(LocalPlayer.Character) then
+                    return true, "deployed"
+                end
+                if (not deployedViaCtrl or (os.clock() - tDep) >= 4.0) and not fallbackFired then
+                    fallbackFired = true
+                    pcall(function() Events.Server:Fire("DeployServer") end)
+                end
+                task.wait(0.2)
+            end
+
+            return CombatUtils:IsDeployed(LocalPlayer.Character) == true, "timeout"
+        end)
+        autoSlotRunning = false
+        if okRun and resA then
+            autoSlotDoneThisBoot = true
+            return true, resB
+        end
+        return false, okRun and resB or tostring(resA)
+    end
+
+    spawnLoop("AutoSlotWatcher", function()
+        if autoSlotDoneThisBoot then
+            task.wait(2.0)
+            return
+        end
+        if S.session and S.session.autoPickSlot and not ClientCtx.isCharacterDeployed() then
+            ClientCtx.tryAutoPickSlot(false)
+            task.wait(1.5)
+            return
+        end
+        if ClientCtx.isCharacterDeployed() then
+            autoSlotDoneThisBoot = true
+        end
+        task.wait(0.75)
+    end)
 
     -- ========================================================================
     -- 3. PROMO CODE REDEEMER
@@ -17066,16 +17382,16 @@ do
         frame.Name = "RadarCard"
         frame.Size = UDim2.fromOffset(186, 214)
         frame.Position = UDim2.new(1, -206, 0, 90)
-        frame.BackgroundColor3 = Color3.fromRGB(16, 17, 21)
+        ClientCtx.bindThemeProperties(frame, { BackgroundColor3 = "MainColor" })
         frame.BackgroundTransparency = 0.08
         frame.BorderSizePixel = 0
         frame.Parent = sg
         Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-        Instance.new("UIStroke", frame).Color = Color3.fromRGB(52, 56, 68)
+        ClientCtx.bindThemeProperties(Instance.new("UIStroke", frame), { Color = "OutlineColor" })
 
         local header = Instance.new("Frame")
         header.Size = UDim2.new(1, 0, 0, 24)
-        header.BackgroundColor3 = Color3.fromRGB(24, 26, 33)
+        ClientCtx.bindThemeProperties(header, { BackgroundColor3 = "SurfaceColor" })
         header.BorderSizePixel = 0
         header.Parent = frame
         Instance.new("UICorner", header).CornerRadius = UDim.new(0, 8)
@@ -17086,7 +17402,7 @@ do
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
         title.TextSize = 10
-        title.TextColor3 = Color3.fromRGB(225, 228, 240)
+        ClientCtx.bindThemeProperties(title, { TextColor3 = "FontColor" })
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.Text = "RADAR · PLAYERS & BOSSES"
         title.Parent = header
@@ -17113,19 +17429,19 @@ do
         radarCanvas = Instance.new("Frame")
         radarCanvas.Position = UDim2.fromOffset(8, 28)
         radarCanvas.Size = UDim2.fromOffset(170, 162)
-        radarCanvas.BackgroundColor3 = Color3.fromRGB(11, 12, 16)
+        ClientCtx.bindThemeProperties(radarCanvas, { BackgroundColor3 = "BackgroundColor" })
         radarCanvas.BorderSizePixel = 0
         radarCanvas.ClipsDescendants = true
         radarCanvas.Parent = frame
         Instance.new("UICorner", radarCanvas).CornerRadius = UDim.new(0, 6)
         local ring = Instance.new("UIStroke", radarCanvas)
-        ring.Color = Color3.fromRGB(40, 44, 54)
+        ClientCtx.bindThemeProperties(ring, { Color = "OutlineColor" })
 
         local centerDot = Instance.new("Frame")
         centerDot.AnchorPoint = Vector2.new(0.5, 0.5)
         centerDot.Position = UDim2.fromScale(0.5, 0.5)
         centerDot.Size = UDim2.fromOffset(7, 7)
-        centerDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        ClientCtx.bindThemeProperties(centerDot, { BackgroundColor3 = "AccentColor" })
         centerDot.BorderSizePixel = 0
         centerDot.ZIndex = 5
         centerDot.Parent = radarCanvas
@@ -17137,7 +17453,7 @@ do
         radarCoordsLbl.BackgroundTransparency = 1
         radarCoordsLbl.Font = Enum.Font.Code
         radarCoordsLbl.TextSize = 10
-        radarCoordsLbl.TextColor3 = Color3.fromRGB(160, 168, 182)
+        ClientCtx.bindThemeProperties(radarCoordsLbl, { TextColor3 = "MutedFontColor" })
         radarCoordsLbl.Text = "X:0 Y:0 Z:0"
         radarCoordsLbl.Parent = frame
 
@@ -17334,11 +17650,14 @@ do
         pcall(function()
             local lib = ClientCtx.Library
             if type(lib) == "table" then
-                -- Destroy ScreenGui first so UI is never left orphaned if Library:Unload() yields or errors
-                if lib.ScreenGui then
+                -- Destroy both ScreenGuis first so UI/overlays are never left orphaned if Library:Unload() yields or errors
+                if lib.ScreenGui and lib.Unloaded ~= true then
                     pcall(function() lib.ScreenGui:Destroy() end)
                 end
-                if type(lib.Unload) == "function" then
+                if lib.OverlayScreenGui and lib.Unloaded ~= true then
+                    pcall(function() lib.OverlayScreenGui:Destroy() end)
+                end
+                if type(lib.Unload) == "function" and lib.Unloaded ~= true then
                     if ClientCtx.UnloadMode == "reexec" then
                         -- Detach asynchronously on re-exec so a yielding Library:Unload() cannot stall boot
                         task.spawn(function() pcall(function() lib:Unload() end) end)
@@ -17401,6 +17720,14 @@ do
         }
         ClientCtx.Unloading = false
     end
+
+    -- The library can unload from its own controls; run the same hub cleanup once.
+    -- Library.Unloaded is already true during this callback, preventing recursion.
+    ClientCtx.Library:OnUnload(function()
+        if not ClientCtx.Unloaded and not ClientCtx.Unloading then
+            ClientCtx.Unload({ fromLibrary = true })
+        end
+    end)
 end
 
 -- User-approved 256px UI copy; the original PNG remains in assets/fluffy-logo.png.
@@ -17489,32 +17816,28 @@ do
         return nil -- Leave the library's default icon intact if an executor cannot load images.
     end
 
-    function ClientCtx.styleBrandLogoImages(image)
+    -- Mount only the 22px header brand icon without modifying Dynamic Island or hover handlers.
+    function ClientCtx.mountHeaderBrandLogo(image)
         local library = ClientCtx.Library
         local gui = library and library.ScreenGui
         if not image or not gui then return end
-        -- Single pass over UI descendants instead of three separate full traversals.
-        local holder, menuButton = nil, nil
+        local holder = nil
         for _, object in ipairs(gui:GetDescendants()) do
             if (object:IsA("ImageLabel") or object:IsA("ImageButton")) and object.Image == image then
-                -- The menu icon is normally theme-tinted; this artwork must remain pink.
                 local registry = library.Registry and library.Registry[object]
                 if type(registry) == "table" then registry.ImageColor3 = nil end
                 object.ImageColor3 = Color3.new(1, 1, 1)
                 object.ScaleType = Enum.ScaleType.Fit
                 object:SetAttribute("ClientBrandLogo", true)
-            elseif object:IsA("TextLabel") then
-                if not holder and object.Text == "Fluffy" then
-                    local parent = object.Parent
-                    for _ = 1, 4 do
-                        if not parent then break end
-                        local layout = parent:FindFirstChildOfClass("UIListLayout")
-                        if layout and layout.FillDirection == Enum.FillDirection.Horizontal then holder = parent; break end
-                        parent = parent.Parent
-                    end
-                end
-                if not menuButton and object.Text:find("Fluffy", 1, true) == 1 and object.Parent and object.Parent:IsA("TextButton") then
-                    menuButton = object.Parent
+                branding.headerImage, branding.mountState, branding.state = object, "MOUNTED", object.IsLoaded and "READY" or "LOADING"
+                return
+            elseif not holder and object:IsA("TextLabel") and object.Text == "Fluffy" then
+                local parent = object.Parent
+                for _ = 1, 4 do
+                    if not parent then break end
+                    local layout = parent:FindFirstChildOfClass("UIListLayout")
+                    if layout and layout.FillDirection == Enum.FillDirection.Horizontal then holder = parent; break end
+                    parent = parent.Parent
                 end
             end
         end
@@ -17526,220 +17849,28 @@ do
             logo.BackgroundTransparency = 1
             logo.BorderSizePixel = 0
             logo.ClipsDescendants = true
-            logo.Size = UDim2.fromOffset(26, 26)
+            logo.Size = UDim2.fromOffset(22, 22)
             logo.LayoutOrder = -1
             logo.Parent = holder
-            Instance.new("UICorner", logo).CornerRadius = UDim.new(0, 7)
+            Instance.new("UICorner", logo).CornerRadius = UDim.new(0, 6)
         end
         logo.Image, logo.ImageColor3, logo.ScaleType = image, Color3.new(1, 1, 1), Enum.ScaleType.Fit
         logo:SetAttribute("ClientBrandLogo", true)
-        for _, object in ipairs(holder:GetChildren()) do
-            if object ~= logo and (object:IsA("ImageLabel")
-                or (object:IsA("TextLabel") and (object.Text == "F" or object.Text == "FH"))) then
-                object.Visible = false
-            end
-        end
-        branding.headerImage, branding.mountState, branding.state = logo, "MOUNTED", "LOADING"
-
-        -- Minimalist single-line graphite pill rendered inside a centered card so library
-        -- Size/MouseEnter tweens can never resize, distort, or jitter the visible pill.
-        if menuButton then
-            if library.Registry and type(library.Registry[menuButton]) == "table" then
-                library.Registry[menuButton].BackgroundColor3 = nil
-                library.Registry[menuButton].TextColor3 = nil
-            end
-            menuButton.AutoButtonColor = false
-            menuButton.ClipsDescendants = false
-            menuButton.BackgroundTransparency = 1
-
-            -- Disable library hover listeners on menuButton so hovering never triggers size/position jitter
-            if type(getconnections) == "function" then
-                for _, sig in ipairs({ menuButton.MouseEnter, menuButton.MouseLeave }) do
-                    local okC, list = pcall(getconnections, sig)
-                    if okC and type(list) == "table" then
-                        for _, c in ipairs(list) do
-                            pcall(function() c:Disable() end)
-                        end
-                    end
-                end
-            end
-
-            -- Hide legacy library chrome/labels while preserving native click & drag on menuButton
-            for _, ch in ipairs(menuButton:GetChildren()) do
-                if ch:IsA("UIScale") or ch.Name == "ClientPillGradient" or ch.Name == "ClientBrandMenuLogo" or ch.Name == "ClientPillContent" or ch.Name == "ClientPillCard" then
-                    pcall(function() ch:Destroy() end)
-                elseif ch:IsA("TextLabel") then
-                    ch.Visible = false
-                elseif ch:IsA("UIStroke") then
-                    if library.Registry and type(library.Registry[ch]) == "table" then
-                        library.Registry[ch].Color = nil
-                    end
-                    ch.Enabled = false
-                    ch.Transparency = 1
-                    if type(ClientCtx.regConn) == "function" then
-                        ClientCtx.regConn(ch:GetPropertyChangedSignal("Transparency"):Connect(function()
-                            if ch.Transparency ~= 1 then ch.Transparency = 1 end
-                        end))
-                        ClientCtx.regConn(ch:GetPropertyChangedSignal("Enabled"):Connect(function()
-                            if ch.Enabled then ch.Enabled = false end
-                        end))
-                    end
-                end
-            end
-            -- Prevent BeverlyLIB minimize fade-in tween from flashing the old 169x40 button background
-            if type(ClientCtx.regConn) == "function" then
-                ClientCtx.regConn(menuButton:GetPropertyChangedSignal("BackgroundTransparency"):Connect(function()
-                    if menuButton.BackgroundTransparency ~= 1 then
-                        menuButton.BackgroundTransparency = 1
-                    end
-                end))
-            end
-
-            local card = Instance.new("Frame")
-            card.Name = "ClientPillCard"
-            card.AnchorPoint = Vector2.new(0.5, 0.5)
-            card.Position = UDim2.fromScale(0.5, 0.5)
-            card.AutomaticSize = Enum.AutomaticSize.X
-            card.Size = UDim2.fromOffset(0, 34)
-            card.BackgroundColor3 = Color3.fromRGB(17, 18, 23)
-            card.BackgroundTransparency = 0.06
-            card.BorderSizePixel = 0
-            card.ZIndex = 4
-            card.Parent = menuButton
-            Instance.new("UICorner", card).CornerRadius = UDim.new(1, 0)
-
-            local pillStroke = Instance.new("UIStroke", card)
-            pillStroke.Color = Color3.fromRGB(58, 62, 76)
-            pillStroke.Thickness = 1
-            pillStroke.Transparency = 0.22
-
-            local pad = Instance.new("UIPadding", card)
-            pad.PaddingLeft = UDim.new(0, 8)
-            pad.PaddingRight = UDim.new(0, 13)
-
-            local layout = Instance.new("UIListLayout", card)
-            layout.FillDirection = Enum.FillDirection.Horizontal
-            layout.VerticalAlignment = Enum.VerticalAlignment.Center
-            layout.SortOrder = Enum.SortOrder.LayoutOrder
-            layout.Padding = UDim.new(0, 8)
-
-            local menuLogo = Instance.new("ImageLabel")
-            menuLogo.Name = "ClientBrandMenuLogo"
-            menuLogo.LayoutOrder = 1
-            menuLogo.Size = UDim2.fromOffset(20, 20)
-            menuLogo.BackgroundTransparency = 1
-            menuLogo.ClipsDescendants = true
-            menuLogo.Image = image
-            menuLogo.ImageColor3 = Color3.new(1, 1, 1)
-            menuLogo.ScaleType = Enum.ScaleType.Fit
-            menuLogo.ZIndex = 5
-            menuLogo:SetAttribute("ClientBrandLogo", true)
-            menuLogo.Parent = card
-            Instance.new("UICorner", menuLogo).CornerRadius = UDim.new(1, 0)
-
-            local titleLbl = Instance.new("TextLabel")
-            titleLbl.Name = "Title"
-            titleLbl.LayoutOrder = 2
-            titleLbl.AutomaticSize = Enum.AutomaticSize.X
-            titleLbl.Size = UDim2.fromOffset(0, 20)
-            titleLbl.BackgroundTransparency = 1
-            titleLbl.Font = Enum.Font.GothamBold
-            titleLbl.Text = "Fluffy"
-            titleLbl.TextSize = 13
-            titleLbl.TextColor3 = Color3.fromRGB(238, 240, 246)
-            titleLbl.ZIndex = 5
-            titleLbl.Parent = card
-
-            local sep = Instance.new("Frame")
-            sep.Name = "Sep"
-            sep.LayoutOrder = 3
-            sep.Size = UDim2.fromOffset(1, 12)
-            sep.BackgroundColor3 = Color3.fromRGB(64, 68, 82)
-            sep.BorderSizePixel = 0
-            sep.ZIndex = 5
-            sep.Parent = card
-
-            local statusLbl = Instance.new("TextLabel")
-            statusLbl.Name = "Subtitle"
-            statusLbl.LayoutOrder = 4
-            statusLbl.AutomaticSize = Enum.AutomaticSize.X
-            statusLbl.Size = UDim2.fromOffset(0, 20)
-            statusLbl.BackgroundTransparency = 1
-            statusLbl.Font = Enum.Font.GothamMedium
-            statusLbl.Text = "-- fps · -- ms"
-            statusLbl.TextSize = 12
-            statusLbl.TextColor3 = Color3.fromRGB(156, 163, 180)
-            statusLbl.ZIndex = 5
-            statusLbl.Parent = card
-
-            -- Motionless, color-only hover highlight
-            local hoverInfo = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-            if type(ClientCtx.regConn) == "function" then
-                ClientCtx.regConn(menuButton.MouseEnter:Connect(function()
-                    pcall(function()
-                        TweenService:Create(card, hoverInfo, { BackgroundColor3 = Color3.fromRGB(25, 27, 34) }):Play()
-                        TweenService:Create(pillStroke, hoverInfo, { Color = Color3.fromRGB(96, 102, 122), Transparency = 0.06 }):Play()
-                    end)
-                end))
-                ClientCtx.regConn(menuButton.MouseLeave:Connect(function()
-                    pcall(function()
-                        TweenService:Create(card, hoverInfo, { BackgroundColor3 = Color3.fromRGB(17, 18, 23) }):Play()
-                        TweenService:Create(pillStroke, hoverInfo, { Color = Color3.fromRGB(58, 62, 76), Transparency = 0.22 }):Play()
-                    end)
-                end))
-            end
-
-            ClientCtx.updateMenuPill = function(statusText, statusColor)
-                if not menuButton or not menuButton.Parent then return end
-                menuButton.BackgroundTransparency = 1
-                for _, child in ipairs(menuButton:GetChildren()) do
-                    if child:IsA("TextLabel") then child.Visible = false end
-                end
-                if type(statusText) == "string" and statusText ~= "" then
-                    statusLbl.Text = statusText
-                end
-                if typeof(statusColor) == "Color3" then
-                    statusLbl.TextColor3 = statusColor
-                end
-            end
-
-            branding.menuImage = menuLogo
-            branding.menuButton = menuButton
-            branding.menuCard = card
-        end
-        -- A registered URI is not proof that Roblox decoded and displayed it.
-        if type(ClientCtx.regConn) == "function" then
+        branding.headerImage, branding.mountState, branding.state = logo, "MOUNTED", logo.IsLoaded and "READY" or "LOADING"
+        if type(ClientCtx.regConn) == "function" and branding.watchedImage ~= logo then
             local function loaded()
                 if logo.IsLoaded then branding.state = "READY" end
             end
-            if branding.watchedImage ~= logo then
-                if branding.loadConnection then branding.loadConnection:Disconnect() end
-                branding.watchedImage = logo
-                branding.loadConnection = ClientCtx.regConn(logo:GetPropertyChangedSignal("IsLoaded"):Connect(loaded))
-                if task and type(task.delay) == "function" then
-                    local timer = task.delay(8, function()
-                        if type(ClientCtx.isAliveEpoch) == "function" and not ClientCtx.isAliveEpoch() then return end
-                        if logo.Parent then
-                            if logo.IsLoaded then
-                                branding.state = "READY"
-                            else
-                                branding.state = "LOAD_FAILED"
-                                if type(ClientCtx.notify) == "function" then
-                                    ClientCtx.notify("Logo", "Executor failed to load logo image.", 5)
-                                end
-                            end
-                        end
-                    end)
-                    if type(ClientCtx.Threads) == "table" then table.insert(ClientCtx.Threads, timer) end
-                end
-            end
+            if branding.loadConnection then branding.loadConnection:Disconnect() end
+            branding.watchedImage = logo
+            branding.loadConnection = ClientCtx.regConn(logo:GetPropertyChangedSignal("IsLoaded"):Connect(loaded))
             loaded()
         end
     end
 end
 
 -- ============================================================================
--- FLUFFY — 10 UI BUILDER (CLEAN 10-TAB UX, PROGRESSIVE DISCLOSURE & SAVEMANAGER)
+-- FLUFFY — 10 UI BUILDER (OBSIDIAN-PLATINUM MODULES & LEGACY CONFIG COMPATIBILITY)
 -- ============================================================================
 do
     _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
@@ -17750,23 +17881,16 @@ do
     local okUI, errUI = xpcall(function()
     local Library     = ClientCtx.Library
     local SaveManager = ClientCtx.SaveManager
+    local ThemeManager= ClientCtx.ThemeManager
     local S           = ClientCtx.S
     local ELD         = ClientCtx.ELD
     local PE          = ClientCtx.PE
-    local THEMES      = ClientCtx.THEMES
-    local applyTheme  = ClientCtx.applyTheme
     local isAliveEpoch= ClientCtx.isAliveEpoch
     local spawnLoop   = ClientCtx.spawnLoop
     local getPingSec  = ClientCtx.getPingSec
     local getStatVal  = ClientCtx.getStatVal
     local getEquippedToolInfo = ClientCtx.getEquippedToolInfo
     local notify      = ClientCtx.notify
-
-    local uiReady = false
-    local function notifyToggle(title, enabled, onText)
-        if not uiReady then return end
-        notify(title, enabled and (onText or "Enabled.") or "Disabled.", 2.2)
-    end
 
     -- Shared widget references kept in one table to stay well below Luau's 200-local cap
     local ui = {}
@@ -17787,50 +17911,65 @@ do
     local Window = Library:CreateWindow({
         Title                  = "Fluffy",
         Icon                   = brandLogo,
-        IconSize               = UDim2.fromOffset(30, 30),
+        IconSize               = brandLogo and UDim2.fromOffset(22, 22) or nil,
         Version                = isFreeEdition and "Eldforge Free" or "Eldforge",
-        TabLayout              = "Side",
+        TabLayout              = "Top",
+        IconRail               = true,
+        ExpandIconRail         = true,
+        ModuleAccents          = true,
+        ShowProfile            = true,
         Username               = true,
         AdaptiveColumns        = true,
         ScriptStatus           = true,
         ScriptHeartbeatTimeout = 12,
         GlobalSearch           = true,
         Badge                  = editionBadge,
-        FooterLeft             = "RightShift · Menu    Ctrl+K · Search",
+        Footer                 = "",
+        FooterLeft             = isFreeEdition and "Fluffy · Eldforge Free" or "Fluffy · Eldforge",
         FooterRight            = editionBadge,
-        Size                   = UDim2.fromOffset(760, 505),
-        SideTabsWidth          = 152,
+        Size                   = UDim2.fromOffset(900, 520),
+        SideTabsWidth          = 180,
         Center                 = true,
         AutoShow               = true,
+        AlwaysOnTop            = true,
         CornerRadius           = 10,
-        ToggleButtonIcon       = brandLogo or "layout-grid",
+        ToggleButtonIcon       = "layout-grid",
         Resizable              = true,
         NotifySide             = S.ui.notifySide or "Right",
         ToggleKeybind          = Enum.KeyCode.RightShift,
+        Animations             = {
+            ToggleWindow = false,
+            TabSwitch    = false,
+            Groupbox     = false,
+            Dropdown     = true,
+            KeyPicker    = false,
+            ScriptPulse  = true,
+        },
     })
     ClientCtx.Window = Window
-    applyTheme(S.ui.theme)
-    if type(ClientCtx.styleBrandLogoImages) == "function" then
-        if brandLogo then
-            ClientCtx.styleBrandLogoImages(brandLogo)
-        elseif type(ClientCtx.resolveBrandLogo) == "function" then
-            task.spawn(function()
-                local fetched = ClientCtx.resolveBrandLogo(true)
-                if fetched and isAliveEpoch() then
-                    ClientCtx.styleBrandLogoImages(fetched)
-                end
-            end)
-        end
+    Window:SetProfile({ Name = LocalPlayer.DisplayName, Game = "Eldforge" })
+    if not brandLogo and type(ClientCtx.resolveBrandLogo) == "function" then
+        task.spawn(function()
+            local fetched = ClientCtx.resolveBrandLogo(true)
+            if fetched and isAliveEpoch() and type(ClientCtx.mountHeaderBrandLogo) == "function" then
+                pcall(ClientCtx.mountHeaderBrandLogo, fetched)
+            end
+        end)
     end
 
     if Library.ScreenGui then
         pcall(function() Library.ScreenGui:SetAttribute("FluffyOwner", "Eldforge") end)
     end
-    pcall(function() Window:SetScriptStatus("Ready", "Eldforge") end)
+    if Library.OverlayScreenGui then
+        pcall(function() Library.OverlayScreenGui:SetAttribute("FluffyOwner", "Eldforge") end)
+    end
+    Window:SetScriptStatus("Idle", "Eldforge")
 
     local origNameLabels = {}
     local function applyHideName(on)
         S.ui.hideName = on and true or false
+        Window:SetUsername(S.ui.hideName and "Hidden" or LocalPlayer.Name)
+        Window:SetProfile({ Name = S.ui.hideName and "Hidden" or LocalPlayer.DisplayName, Game = "Eldforge" })
         local gui = Library and Library.ScreenGui
         local pName = type(LocalPlayer.Name) == "string" and LocalPlayer.Name or ""
         local pDisp = type(LocalPlayer.DisplayName) == "string" and LocalPlayer.DisplayName or ""
@@ -17963,6 +18102,7 @@ do
         local ready = false
         local option = box:AddDropdown(id, {
             Text = text, Values = values, Default = defaults, Multi = true, Tooltip = tooltip,
+            Searchable = #values > 6, MaxVisibleDropdownItems = 6,
             Callback = function(selected)
                 if not ready or type(selected) ~= "table" then return end
                 for _, entry in ipairs(entries) do
@@ -18001,19 +18141,19 @@ do
     local bossNameList = {}
     for _, b in ipairs(ELD.BOSSES) do table.insert(bossNameList, b.name) end
 
-    -- Categories (4 balanced groups: Combat, World, Player, Settings)
-    local catCombat   = Window:AddCategory("Combat")
-    local catWorld    = Window:AddCategory("World")
-    local catPlayer   = Window:AddCategory("Player")
-    local catSettings = Window:AddCategory("Settings")
+    -- Flagship IconRail modules; section tabs remain available in both Top and Side layouts.
+    local catCombat   = Window:AddTab({ Name = "Combat", Icon = "swords", Description = "Combat controls & telemetry" })
+    local catWorld    = Window:AddTab({ Name = "World", Icon = "globe", Description = "Quests, gathering & travel" })
+    local catPlayer   = Window:AddTab({ Name = "Player", Icon = "user", Description = "Character, safety & visuals" })
+    local catSettings = Window:AddTab({ Name = "Settings", Icon = "settings", Description = "Interface, themes & saved profiles" })
 
     -- ========================================================================
     -- 1. COMBAT -> FARM
     -- ========================================================================
     do
-        local tab    = catCombat:AddTab("Farm", "sword", "Targets, positioning & rotation")
-        local gbLeft = tab:AddLeftGroupbox("Target & Position")
-        local gbRight= tab:AddRightGroupbox("Attack & Bow")
+        local tab    = catCombat:AddSubTab("Farm", "sword", "Targets, positioning & rotation")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Target & Position", IconName = "crosshair", Description = "Target selection & positioning" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Attack & Bow", IconName = "flame", Description = "Rotation, equipped skills & bow controls" })
 
         local tgFarm = gbLeft:AddToggle("FarmEnabled", {
             Text = "Auto Farm", Default = S.farm.enabled,
@@ -18025,11 +18165,10 @@ do
                     ClientCtx.cancelMove()
                     ClientCtx.clearCombatHold()
                 end
-                notifyToggle("Auto Farm", v)
             end,
         })
         ClientCtx.Toggles.FarmEnabled = tgFarm
-        tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", Text = "Auto Farm", Callback = function(v) tgFarm:SetValue(v) end })
+        tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", Text = "Auto Farm", SyncToggleState = true })
 
         local ddFarmMode = gbLeft:AddDropdown("FarmMode", {
             Text = "Target Mode", Default = S.farm.mode,
@@ -18039,14 +18178,14 @@ do
 
         local depSpecific = gbLeft:AddDependencyBox()
         depSpecific:SetupDependencies({ { ddFarmMode, "Specific Mob" } })
-        depSpecific:AddDropdown("FarmSpecificMob", {
-            Text = "Mob", Default = S.farm.specificMob, Values = ELD.MOB_NAMES, Searchable = true,
+        depSpecific:AddDropdown("FarmSpecificMob", { Searchable = true, MaxVisibleDropdownItems = 6,
+            Text = "Mob", Default = S.farm.specificMob, Values = ELD.MOB_NAMES,
             Callback = function(v) S.farm.specificMob = v end,
         })
 
         local depZone = gbLeft:AddDependencyBox()
         depZone:SetupDependencies({ { ddFarmMode, "Selected Zone" } })
-        depZone:AddDropdown("FarmSelectedZone", {
+        depZone:AddDropdown("FarmSelectedZone", { Searchable = true, MaxVisibleDropdownItems = 6,
             Text = "Zone", Default = S.farm.selectedZone, Values = zoneNames,
             Callback = function(v) S.farm.selectedZone = v end,
         })
@@ -18091,7 +18230,7 @@ do
             end,
         })
         ClientCtx.Toggles.FastM1 = tgFastM1
-        tgFastM1:AddKeyPicker("FastM1Key", { Default = "None", Mode = "Toggle", Text = "Fast M1", Callback = function(v) tgFastM1:SetValue(v) end })
+        tgFastM1:AddKeyPicker("FastM1Key", { Default = "None", Mode = "Toggle", Text = "Fast M1", SyncToggleState = true })
 
         gbRight:AddDivider()
         local tgSkillRot = gbRight:AddToggle("SkillRotationOpen", {
@@ -18113,7 +18252,7 @@ do
             return eq, prioVals
         end
         local initSkills, initPrioVals = fetchSkillChoices()
-        local ddSkillFilter = depSkillRot:AddDropdown("SkillFilter", {
+        local ddSkillFilter = depSkillRot:AddDropdown("SkillFilter", { Searchable = true, MaxVisibleDropdownItems = 6,
             Text = "Allowed Skills", Values = initSkills, Default = S.farm.skillFilter or {}, Multi = true,
             Tooltip = "Empty = use all equipped skills; select specific skills to whitelist only those",
             Callback = function(selected)
@@ -18128,7 +18267,7 @@ do
         local ddPrios = {}
         for idx = 1, 4 do
             local key = "skillPrio" .. tostring(idx)
-            ddPrios[idx] = depSkillRot:AddDropdown("SkillPrio" .. tostring(idx), {
+            ddPrios[idx] = depSkillRot:AddDropdown("SkillPrio" .. tostring(idx), { Searchable = true, MaxVisibleDropdownItems = 6,
                 Text = "Priority " .. tostring(idx), Default = S.farm[key] or "Auto", Values = initPrioVals,
                 Callback = function(v) S.farm[key] = v or "Auto" end,
             })
@@ -18206,17 +18345,17 @@ do
     -- 2. COMBAT -> PARRY
     -- ========================================================================
     do
-        local tab    = catCombat:AddTab("Parry", "shield", "Auto parry, hitboxes & timing")
-        local gbLeft = tab:AddLeftGroupbox("Defense")
-        local gbRight= tab:AddRightGroupbox("Timing & Recorder")
+        local tab    = catCombat:AddSubTab("Parry", "shield", "Auto parry, hitboxes & timing")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Defense", IconName = "shield-check", Description = "Defensive assists & visualization" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Timing & Recorder", IconName = "timer", Description = "Fine timing & event recording" })
 
         local tgParry = gbLeft:AddToggle("ParryEnabled", {
             Text = "Auto Parry", Default = S.parry.enabled,
             Tooltip = "Automatically parries, blocks, or dodges mob, boss, skill, and projectile threats",
-            Callback = function(v) S.parry.enabled = v; notifyToggle("Auto Parry", v) end,
+            Callback = function(v) S.parry.enabled = v end,
         })
         ClientCtx.Toggles.ParryEnabled = tgParry
-        tgParry:AddKeyPicker("ParryKey", { Default = "None", Mode = "Toggle", Text = "Auto Parry", Callback = function(v) tgParry:SetValue(v) end })
+        tgParry:AddKeyPicker("ParryKey", { Default = "None", Mode = "Toggle", Text = "Auto Parry", SyncToggleState = true })
 
         gbLeft:AddDropdown("ParryMode", {
             Text = "Style", Default = S.parry.mode,
@@ -18296,8 +18435,7 @@ do
             local ok = PE.saveLogsToFile()
             if type(setclipboard) == "function" then pcall(setclipboard, PE.exportLogsJSON()) end
             notify("Parry Recorder", ok and "Saved recording and copied JSON to clipboard." or "Copied recording JSON to clipboard.", 3)
-        end })
-        depRec:AddButton({ Text = "Clear / Reset", DoubleClick = true, Func = function()
+        end }):AddButton({ Text = "Clear / Reset", DoubleClick = true, Risky = true, Func = function()
             table.clear(PE.records); PE.recordSeq = 0; PE.resetCalibrations()
             notify("Parry Recorder", "Cleared recorded timings and calibrations.", 2.5)
         end })
@@ -18307,9 +18445,9 @@ do
     -- 3. COMBAT -> AIM
     -- ========================================================================
     do
-        local tab    = catCombat:AddTab("Aim", "crosshair", "Silent aim & camera lock")
-        local gbLeft = tab:AddLeftGroupbox("Aim Modes")
-        local gbRight= tab:AddRightGroupbox("Range, Filters & Overlay")
+        local tab    = catCombat:AddSubTab("Aim", "crosshair", "Silent aim & camera lock")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Aim Modes", IconName = "target", Description = "Targeting modes & camera assistance" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Range, Filters & Overlay", IconName = "scan-line", Description = "Range limits, filters & indicators" })
 
         local tgSilent = gbLeft:AddToggle("SilentAimEnabled", {
             Text = "Silent Aim", Default = S.lockon.silentAim,
@@ -18320,23 +18458,28 @@ do
             end,
         })
         ClientCtx.Toggles.SilentAimEnabled = tgSilent
-        tgSilent:AddKeyPicker("SilentAimKey", { Default = "None", Mode = "Toggle", Text = "Silent Aim", Callback = function(v) tgSilent:SetValue(v) end })
+        tgSilent:AddKeyPicker("SilentAimKey", { Default = "None", Mode = "Toggle", Text = "Silent Aim", SyncToggleState = true })
 
         local tgLock = gbLeft:AddToggle("LockEnabled", {
             Text = "Camera Lock-On", Default = S.lockon.enabled,
             Tooltip = "Smoothly locks camera, facing, and skill/bow aim onto a selected target",
             Callback = function(v)
-                S.lockon.enabled = v
-                if not v and not S.lockon.silentAim and ClientCtx.LockState then ClientCtx.LockState.target = nil end
+                if type(ClientCtx.setLockOnEnabled) == "function" then
+                    ClientCtx.setLockOnEnabled(v)
+                else
+                    S.lockon.enabled = v
+                    if not v and not S.lockon.silentAim and ClientCtx.LockState then ClientCtx.LockState.target = nil end
+                end
             end,
         })
         ClientCtx.Toggles.LockEnabled = tgLock
-        tgLock:AddKeyPicker("LockKey", { Default = "None", Mode = "Toggle", Text = "Lock-On", Callback = function() ClientCtx.toggleLockOnTarget() end })
+        tgLock:AddKeyPicker("LockKey", { Default = "None", Mode = "Toggle", Text = "Lock-On", SyncToggleState = true })
 
         local depLockSmooth = gbLeft:AddDependencyBox()
         depLockSmooth:SetupDependencies({ { tgLock, true } })
         depLockSmooth:AddSlider("LockSmooth", {
             Text = "Camera Smoothness", Default = S.lockon.smooth, Min = 0.08, Max = 1.0, Rounding = 2,
+            FormatDisplayValue = function(_, v) return ("%d%%"):format(math.round((tonumber(v) or 0) * 100)) end,
             Tooltip = "Lower = smoother camera tracking, 1.0 = instant snap",
             Callback = function(v) S.lockon.smooth = v end,
         })
@@ -18374,9 +18517,9 @@ do
     -- 4. WORLD -> QUESTS
     -- ========================================================================
     do
-        local tab    = catWorld:AddTab("Quests", "scroll", "Story, side quests & guild board")
-        local gbLeft = tab:AddLeftGroupbox("Story & Side Quests")
-        local gbRight= tab:AddRightGroupbox("Guild Board & Bounties")
+        local tab    = catWorld:AddSubTab("Quests", "scroll", "Story, side quests & guild board")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Story & Side Quests", IconName = "scroll-text", Description = "Story progression & side quests" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Guild Board & Bounties", IconName = "clipboard-list", Description = "Guild hunts, promotion & bounties" })
 
         local tgQuest = gbLeft:AddToggle("AutoStoryQuest", {
             Text = "Auto Quest", Default = S.quests.autoStoryQuest,
@@ -18388,11 +18531,10 @@ do
                     ClientCtx.cancelMove()
                     ClientCtx.clearCombatHold()
                 end
-                notifyToggle("Auto Quest", v)
             end,
         })
         ClientCtx.Toggles.AutoStoryQuest = tgQuest
-        tgQuest:AddKeyPicker("QuestKey", { Default = "None", Mode = "Toggle", Text = "Auto Quest", Callback = function(v) tgQuest:SetValue(v) end })
+        tgQuest:AddKeyPicker("QuestKey", { Default = "None", Mode = "Toggle", Text = "Auto Quest", SyncToggleState = true })
 
         gbLeft:AddDropdown("StoryMode", {
             Text = "Flow", Default = S.quests.storyMode,
@@ -18413,8 +18555,8 @@ do
         if type(setthreadidentity) == "function" then pcall(setthreadidentity, 8) end
         if #storyOpts == 0 then storyOpts = { "01. [Lv.1] SlimeI (SlimeI)" } end
         local selStoryOpt = storyOpts[1]
-        gbLeft:AddDropdown("SelectStoryQuest", {
-            Text = "Manual Quest", Default = selStoryOpt, Values = storyOpts, Searchable = true,
+        gbLeft:AddDropdown("SelectStoryQuest", { Searchable = true, MaxVisibleDropdownItems = 6,
+            Text = "Manual Quest", Default = selStoryOpt, Values = storyOpts,
             Callback = function(v) selStoryOpt = v end,
         })
         gbLeft:AddButton({ Text = "Accept Selected", Func = function() task.spawn(ClientCtx.acceptSpecificStoryQuest, selStoryOpt) end })
@@ -18450,8 +18592,8 @@ do
         local huntOpts = type(ClientCtx.getGuildHuntOptions) == "function" and ClientCtx.getGuildHuntOptions() or { "Auto (Easiest)" }
         if type(setthreadidentity) == "function" then pcall(setthreadidentity, 8) end
         if #huntOpts == 0 then huntOpts = { "Auto (Easiest)" } end
-        local ddHuntTarget = depGuild:AddDropdown("PreferHuntTarget", {
-            Text = "Hunt Target", Default = S.quests.preferHuntTarget or "Auto (Easiest)", Values = huntOpts, Searchable = true,
+        local ddHuntTarget = depGuild:AddDropdown("PreferHuntTarget", { Searchable = true, MaxVisibleDropdownItems = 6,
+            Text = "Hunt Target", Default = S.quests.preferHuntTarget or "Auto (Easiest)", Values = huntOpts,
             Callback = function(v) S.quests.preferHuntTarget = v or "Auto (Easiest)" end,
         })
         ClientCtx.onGuildHuntOptions = function(newOpts)
@@ -18488,18 +18630,58 @@ do
             end
         end
 
-        local tab    = catWorld:AddTab("Gather & Fish", "pickaxe", "Mining, woodcutting, herbs & fishing")
-        local gbLeft = tab:AddLeftGroupbox("Gathering")
-        local gbRight= tab:AddRightGroupbox("Fishing")
+        local tab    = catWorld:AddSubTab("Gather & Fish", "pickaxe", "Mining, woodcutting, herbs & fishing")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Gathering", IconName = "gem", Description = "Resources, mining & woodcutting" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Fishing", IconName = "fish", Description = "Fishing options & crafting access" })
 
         local tgMine = gbLeft:AddToggle("MineEnabled", {
             Text = "Auto Mine", Default = S.gather.mineEnabled,
-            Callback = function(v) S.gather.mineEnabled = v; syncGatherToggle() end,
+            Callback = function(v)
+                S.gather.mineEnabled = v
+                if v and S.gather.mineArea == "Current Area" and typeof(S.gather.mineAnchorPos) ~= "Vector3" and type(ClientCtx.setMineAnchorFromCurrent) == "function" then
+                    ClientCtx.setMineAnchorFromCurrent()
+                end
+                syncGatherToggle()
+            end,
         })
         ClientCtx.Toggles.MineEnabled = tgMine
         local depMine = gbLeft:AddDependencyBox()
         depMine:SetupDependencies({ { tgMine, true } })
         bindMulti(depMine, "MineOres", "Ore Filter", S.gather, "oreTargets", { "Rock", "Copper Ore", "Iron Ore", "Silver Ore", "Mithril Ore", "Eldrite Ore" }, "Empty = all ores")
+        local ddMineArea = depMine:AddDropdown("MineArea", {
+            Text = "Mining Area", Default = S.gather.mineArea,
+            Values = { "All Areas", "Current Area", "Glimmerdeep Cavern", "Silvervein Mine", "Goblin Warrens", "Hearthvale East", "Gloomfen North", "Fangwood Ridge", "Hearthvale" },
+            Tooltip = "Lock mining to one area so it waits for respawns instead of flying cross-map",
+            Callback = function(v)
+                S.gather.mineArea = v
+                if v == "Current Area" and type(ClientCtx.setMineAnchorFromCurrent) == "function" then
+                    local p = ClientCtx.setMineAnchorFromCurrent()
+                    if p then
+                        notify("Auto Mine", ("Locked anchor at (%.0f, %.0f, %.0f)"):format(p.X, p.Y, p.Z), 2.5)
+                    end
+                end
+            end,
+        })
+        depMine:AddSlider("MineAreaRadius", {
+            Text = "Area Radius", Default = S.gather.mineAreaRadius, Min = 80, Max = 800, Rounding = 0, Suffix = " st",
+            Tooltip = "Max radius from the selected mining area center or locked anchor",
+            Callback = function(v) S.gather.mineAreaRadius = v end,
+        })
+        depMine:AddButton({
+            Text = "Lock Current Pos as Anchor",
+            Func = function()
+                if type(ClientCtx.setMineAnchorFromCurrent) == "function" then
+                    local p = ClientCtx.setMineAnchorFromCurrent()
+                    if p then
+                        S.gather.mineArea = "Current Area"
+                        pcall(function() ddMineArea:SetValue("Current Area") end)
+                        notify("Auto Mine", ("Mining anchor set: (%.0f, %.0f, %.0f) | Radius: %dst"):format(p.X, p.Y, p.Z, tonumber(S.gather.mineAreaRadius) or 220), 3)
+                    else
+                        notify("Auto Mine", "Character not found — cannot lock anchor.", 2.5)
+                    end
+                end
+            end,
+        })
 
         local tgChop = gbLeft:AddToggle("ChopEnabled", {
             Text = "Auto Chop", Default = S.gather.chopEnabled,
@@ -18539,10 +18721,10 @@ do
         local tgFish = gbRight:AddToggle("AutoFish", {
             Text = "Auto Fish", Default = S.fish.enabled,
             Tooltip = "Equips rod, casts, and auto-reels catches at the selected water spot",
-            Callback = function(v) S.fish.enabled = v; notifyToggle("Auto Fish", v) end,
+            Callback = function(v) S.fish.enabled = v end,
         })
         ClientCtx.Toggles.AutoFish = tgFish
-        tgFish:AddKeyPicker("FishKey", { Default = "None", Mode = "Toggle", Text = "Auto Fish", Callback = function(v) tgFish:SetValue(v) end })
+        tgFish:AddKeyPicker("FishKey", { Default = "None", Mode = "Toggle", Text = "Auto Fish", SyncToggleState = true })
         local depFish = gbRight:AddDependencyBox()
         depFish:SetupDependencies({ { tgFish, true } })
         depFish:AddDropdown("FishSpot", {
@@ -18556,8 +18738,7 @@ do
             Text = "Open Craft HUD (Remote)",
             Tooltip = "Toggle native Crafting UI from anywhere to view recipes & materials",
             Func = function() ClientCtx.openCraftHud() end,
-        })
-        gbRight:AddButton({
+        }):AddButton({
             Text = "Open Smelt HUD (Remote)",
             Tooltip = "Toggle native Smelting UI from anywhere (view ores/bars; smelting requires furnace range)",
             Func = function() ClientCtx.openSmeltHud() end,
@@ -18568,9 +18749,9 @@ do
     -- 6. WORLD -> TRAVEL
     -- ========================================================================
     do
-        local tab    = catWorld:AddTab("Travel", "compass", "Teleports, servers & codes")
-        local gbLeft = tab:AddLeftGroupbox("Teleport")
-        local gbRight= tab:AddRightGroupbox("Server & Codes")
+        local tab    = catWorld:AddSubTab("Travel", "compass", "Teleports, servers & codes")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Teleport", IconName = "map-pin", Description = "Destinations & travel actions" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Server & Codes", IconName = "server", Description = "Server actions & reward codes" })
 
         local destinations = { Zone = zoneNames, Landmark = {}, Boss = bossNameList, Service = {}, NPC = ClientCtx.getNPCList() }
         for _, place in ipairs(ELD.PLACES) do table.insert(destinations.Landmark, place.name) end
@@ -18589,8 +18770,8 @@ do
                 end
             end,
         })
-        ddDestination = gbLeft:AddDropdown("TravelDestination", {
-            Text = "Destination", Default = travelDestination, Values = destinations.Zone, Searchable = true,
+        ddDestination = gbLeft:AddDropdown("TravelDestination", { Searchable = true, MaxVisibleDropdownItems = 6,
+            Text = "Destination", Default = travelDestination, Values = destinations.Zone,
             Callback = function(value) travelDestination = value end,
         })
         gbLeft:AddButton({ Text = "Travel Now", Func = function()
@@ -18612,22 +18793,79 @@ do
             notify("NPC List", ("Found %d nearby %s."):format(#destinations.NPC, #destinations.NPC == 1 and "NPC" or "NPCs"), 2.5)
         end })
 
-        gbRight:AddButton({ Text = "Server Hop", Func = function() ClientCtx.hopServer() end })
-        gbRight:AddButton({ Text = "Rejoin",     Func = function() ClientCtx.rejoinServer() end })
+        gbRight:AddButton({ Text = "Server Hop", Func = function() ClientCtx.hopServer() end }):AddButton({ Text = "Rejoin",     Func = function() ClientCtx.rejoinServer() end })
+        gbRight:AddDivider()
+        local tgAutoRec = gbRight:AddToggle("AutoReconnect", {
+            Text = "Auto Reconnect", Default = S.session.autoReconnect,
+            Tooltip = "Automatically rejoins after a kick or disconnect prompt",
+            Callback = function(v) S.session.autoReconnect = v end,
+        })
+        ClientCtx.Toggles.AutoReconnect = tgAutoRec
+        local depAutoRec = gbRight:AddDependencyBox()
+        depAutoRec:SetupDependencies({ { tgAutoRec, true } })
+        depAutoRec:AddDropdown("ReconnectMode", {
+            Text = "Reconnect Target", Default = S.session.reconnectMode,
+            Values = { "Same Server", "Public Server" },
+            Tooltip = "Same Server falls back to Public Server if full or rejected",
+            Callback = function(v) S.session.reconnectMode = v end,
+        })
+        depAutoRec:AddSlider("ReconnectDelay", {
+            Text = "Reconnect Delay", Default = S.session.reconnectDelay, Min = 1, Max = 30, Rounding = 0, Suffix = "s",
+            Callback = function(v) S.session.reconnectDelay = v end,
+        })
+        depAutoRec:AddToggle("AutoReexec", {
+            Text = "Auto Re-execute Hub", Default = S.session.autoReexec,
+            Tooltip = "Queues Fluffy via queue_on_teleport (enable Config Autoload to resume farming)",
+            Callback = function(v) S.session.autoReexec = v end,
+        })
+
+        local tgAutoSlot = gbRight:AddToggle("AutoPickSlot", {
+            Text = "Auto Pick Slot", Default = S.session.autoPickSlot,
+            Tooltip = "Automatically selects your save slot and deploys when joining",
+            Callback = function(v)
+                S.session.autoPickSlot = v
+                if v and type(ClientCtx.tryAutoPickSlot) == "function" and not ClientCtx.isCharacterDeployed() then
+                    task.spawn(ClientCtx.tryAutoPickSlot, false)
+                end
+            end,
+        })
+        ClientCtx.Toggles.AutoPickSlot = tgAutoSlot
+        local depAutoSlot = gbRight:AddDependencyBox()
+        depAutoSlot:SetupDependencies({ { tgAutoSlot, true } })
+        depAutoSlot:AddDropdown("SlotChoice", {
+            Text = "Character Slot", Default = S.session.slotChoice,
+            Values = { "slot_1", "slot_2", "slot_3", "slot_4", "slot_5", "Last Used" },
+            Callback = function(v) S.session.slotChoice = v end,
+        })
+        depAutoSlot:AddToggle("AutoDeploy", {
+            Text = "Auto Deploy", Default = S.session.autoDeploy,
+            Tooltip = "Automatically clicks Deploy after selecting the slot",
+            Callback = function(v) S.session.autoDeploy = v end,
+        })
+        depAutoSlot:AddButton({
+            Text = "Pick & Deploy Now",
+            Func = function()
+                if type(ClientCtx.tryAutoPickSlot) == "function" then
+                    task.spawn(function()
+                        local ok, status = ClientCtx.tryAutoPickSlot(true)
+                        notify("Auto Slot", ok and ("Done (" .. tostring(status) .. ")") or ("Skipped/Failed: " .. tostring(status)), 3)
+                    end)
+                end
+            end,
+        })
         gbRight:AddDivider()
         local customCode = "RELEASE"
         gbRight:AddInput("CodeInput", { Text = "Promo Code", Default = "RELEASE", Placeholder = "Enter code...", Finished = false, Callback = function(v) customCode = v end })
-        gbRight:AddButton({ Text = "Redeem Code",      Func = function() ClientCtx.redeemCode(customCode) end })
-        gbRight:AddButton({ Text = "Redeem All Known", Func = function() task.spawn(ClientCtx.redeemAllKnownCodes) end })
+        gbRight:AddButton({ Text = "Redeem Code",      Func = function() ClientCtx.redeemCode(customCode) end }):AddButton({ Text = "Redeem All Known", Func = function() task.spawn(ClientCtx.redeemAllKnownCodes) end })
     end
 
     -- ========================================================================
     -- 7. PLAYER -> CHARACTER
     -- ========================================================================
     do
-        local tab    = catPlayer:AddTab("Character", "user", "Movement, progression & survival")
-        local gbLeft = tab:AddLeftGroupbox("Movement & Transit")
-        local gbRight= tab:AddRightGroupbox("Survival & Progression")
+        local tab    = catPlayer:AddSubTab("Character", "user", "Movement, progression & survival")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Movement & Transit", IconName = "footprints", Description = "Movement options & travel preferences" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Survival & Progression", IconName = "heart", Description = "Healing, stats & recovery" })
 
         gbLeft:AddDropdown("MovementMode", {
             Text = "Transit Engine", Default = S.ui.groundedMovement and "Grounded" or "Fast Physics",
@@ -18651,10 +18889,10 @@ do
         gbLeft:AddDivider()
         local tgFly = gbLeft:AddToggle("FlyEnabled", {
             Text = "Fly", Default = S.player.flyEnabled,
-            Callback = function(v) S.player.flyEnabled = v; notifyToggle("Fly", v) end,
+            Callback = function(v) S.player.flyEnabled = v end,
         })
         ClientCtx.Toggles.FlyEnabled = tgFly
-        tgFly:AddKeyPicker("FlyKey", { Default = "None", Mode = "Toggle", Text = "Fly", Callback = function(v) tgFly:SetValue(v) end })
+        tgFly:AddKeyPicker("FlyKey", { Default = "None", Mode = "Toggle", Text = "Fly", SyncToggleState = true })
         local depFly = gbLeft:AddDependencyBox()
         depFly:SetupDependencies({ { tgFly, true } })
         depFly:AddSlider("FlySpeed", { Text = "Fly Speed", Default = S.player.flySpeed, Min = 20, Max = 320, Rounding = 0, Suffix = " st/s", Callback = function(v) S.player.flySpeed = v end })
@@ -18676,10 +18914,10 @@ do
         depJh:AddSlider("JhVal", { Text = "Height", Default = S.player.jumpHeight, Min = 7, Max = 90, Rounding = 0, Callback = function(v) S.player.jumpHeight = v end })
 
         local tgNoclip = gbLeft:AddToggle("Noclip", {
-            Text = "Noclip", Default = S.player.noclip,
+            Text = "Noclip", Default = S.player.noclip, Risky = true,
             Callback = function(v) S.player.noclip = v end,
         })
-        tgNoclip:AddKeyPicker("NoclipKey", { Default = "None", Mode = "Toggle", Text = "Noclip", Callback = function(v) tgNoclip:SetValue(v) end })
+        tgNoclip:AddKeyPicker("NoclipKey", { Default = "None", Mode = "Toggle", Text = "Noclip", SyncToggleState = true })
 
         bindFlags(gbLeft, "MovementPerks", "Perks", S.player, {
             { "Inf stamina",      "infStamina" },
@@ -18704,7 +18942,7 @@ do
         })
         local depStats = gbRight:AddDependencyBox()
         depStats:SetupDependencies({ { tgStats, true } })
-        depStats:AddDropdown("StatPriority", { Text = "Build", Default = S.prog.statPriority, Values = { "Balanced", "Strength", "Stamina", "Intellect", "Agility", "Spirit" }, Callback = function(v) S.prog.statPriority = v end })
+        depStats:AddDropdown("StatPriority", { Searchable = true, MaxVisibleDropdownItems = 6, Text = "Build", Default = S.prog.statPriority, Values = { "Balanced", "Strength", "Stamina", "Intellect", "Agility", "Spirit" }, Callback = function(v) S.prog.statPriority = v end })
         depStats:AddSlider("StatReserve",    { Text = "Keep Unspent", Default = S.prog.statReserve, Min = 0, Max = 50, Rounding = 0, Suffix = " SP", Callback = function(v) S.prog.statReserve = v end })
 
         gbRight:AddDivider()
@@ -18733,9 +18971,9 @@ do
     -- 8. PLAYER -> SAFETY
     -- ========================================================================
     do
-        local tab    = catPlayer:AddTab("Safety", "shield-alert", "Guards, anti-staff & webhooks")
-        local gbLeft = tab:AddLeftGroupbox("Guards & Detection")
-        local gbRight= tab:AddRightGroupbox("Discord Webhook")
+        local tab    = catPlayer:AddSubTab("Safety", "shield-alert", "Guards, anti-staff & webhooks")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Guards & Detection", IconName = "radar", Description = "Client guards & detection" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Discord Webhook", IconName = "message-square", Description = "Webhook delivery preferences" })
 
         gbLeft:AddToggle("AcAlertGuard", {
             Text = "Pause on Server Alert", Default = S.guard.acAlertGuard,
@@ -18791,9 +19029,9 @@ do
     -- 9. PLAYER -> VISUALS
     -- ========================================================================
     do
-        local tab    = catPlayer:AddTab("Visuals", "eye", "ESP, radar & camera")
-        local gbLeft = tab:AddLeftGroupbox("Entity ESP")
-        local gbRight= tab:AddRightGroupbox("HUD & Camera")
+        local tab    = catPlayer:AddSubTab("Visuals", "eye", "ESP, radar & camera")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Entity ESP", IconName = "scan-eye", Description = "Entity overlay & display filters" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "HUD & Camera", IconName = "camera", Description = "Radar, alerts & camera controls" })
 
         local tgEsp = gbLeft:AddToggle("EspEnabled", {
             Text = "Enable ESP Overlay", Default = S.esp.enabled,
@@ -18852,59 +19090,181 @@ do
     end
 
     -- ========================================================================
-    -- 10. SETTINGS -> SETTINGS
+    -- 10. SETTINGS -> GENERAL / THEMES & CONFIGS
     -- ========================================================================
-    local tabCfg = catSettings:AddTab("Settings", "settings", "Interface & saved profiles")
+    local tabGeneral = catSettings:AddSubTab("General", "sliders-horizontal", "Navigation, privacy & engine status")
+    local tabCfg = catSettings:AddSubTab("Themes & Configs", "palette", "Obsidian-Platinum themes & saved profiles")
     do
-        local gbUiCfg = tabCfg:AddLeftGroupbox("Interface & Account")
+        local gbUiCfg = tabGeneral:AddGroupbox({ Side = "Left", Name = "Interface", IconName = "layout-dashboard", Description = "Navigation, scale & window behavior" })
+        local gbAccount = tabGeneral:AddGroupbox({ Side = "Right", Name = "Account & Engine", IconName = "activity", Description = "Privacy, keybinds & session telemetry" })
 
-        local themeNames = {}
-        for k in pairs(THEMES) do table.insert(themeNames, k) end
-        table.sort(themeNames)
-
-        gbUiCfg:AddDropdown("ThemeSelect", {
-            Text = "Theme", Default = S.ui.theme, Values = themeNames,
-            Callback = function(v) applyTheme(v) end,
+        gbUiCfg:AddDropdown("TabLayoutSelect", {
+            Text = "Navigation Layout", Default = "Top", Values = { "Top", "Side" },
+            Callback = function(v) Window:SetTabLayout(v) end,
         })
         gbUiCfg:AddDropdown("NotifySide", {
             Text = "Notifications", Default = S.ui.notifySide or "Right", Values = { "Right", "Left" },
             Callback = function(v)
                 S.ui.notifySide = v
-                if Library and type(Library.SetNotifySide) == "function" then pcall(Library.SetNotifySide, Library, v) end
+                Library:SetNotifySide(v)
             end,
         })
-        gbUiCfg:AddToggle("HideName", {
+        gbUiCfg:AddDropdown("DPIScaleSelect", {
+            Text = "DPI Scale", Default = "100%", Values = { "75%", "90%", "100%", "110%", "125%", "150%" },
+            Callback = function(v) Library:SetDPIScale(tonumber((v or "100"):match("%d+")) or 100) end,
+        })
+        gbUiCfg:AddSlider("CornerRadius", {
+            Text = "Corner Radius", Default = 10, Min = 0, Max = 20, Rounding = 0, Suffix = " px",
+            Callback = function(v) Window:SetCornerRadius(v) end,
+        })
+        gbUiCfg:AddDivider("Window")
+        gbUiCfg:AddCheckbox("KeybindMenuOpen", {
+            Text = "Show Keybind List", Default = Library.KeybindFrame.Visible,
+            Callback = function(v) Library.KeybindFrame.Visible = v end,
+        })
+        gbUiCfg:AddCheckbox("AlwaysOnTop", {
+            Text = "Always On Top", Default = true,
+            Callback = function(v) Window:SetAlwaysOnTop(v) end,
+        })
+        gbAccount:AddToggle("HideName", {
             Text = "Hide Name", Default = S.ui.hideName,
             Tooltip = "Masks username and display name in UI and webhooks",
             Callback = function(v) applyHideName(v) end,
         })
-        gbUiCfg:AddButton({ Text = "Unload", DoubleClick = true, Tooltip = "Double-click to cleanly unload hooks and UI", Func = function() ClientCtx.Unload() end })
-        gbUiCfg:AddDivider()
-        ui.lblAccount = gbUiCfg:AddLabel("Level: ? | Class: ? | Weapon: None", true)
-        ui.lblStats   = gbUiCfg:AddLabel("Race: ? | SP: 0 | Ping: 0ms", true)
+        gbAccount:AddLabel("Menu Keybind"):AddKeyPicker("MenuKeybind", { Default = "RightShift", NoUI = true, Text = "Menu Keybind" })
+        Library.ToggleKeybind = Library.Options.MenuKeybind
+        gbAccount:AddDivider("Session")
+        ui.lblAccount = gbAccount:AddLabel("Level: ? | Class: ? | Weapon: None", true)
+        ui.lblStats   = gbAccount:AddLabel("Race: ? | SP: 0 | Ping: 0ms", true)
+        gbAccount:AddLabel(("Engine: %s · UI: BeverlyLIB"):format(tostring(ClientCtx.Edition or "Premium")), true)
+        gbAccount:AddButton({ Text = "Unload Hub", Risky = true, Tooltip = "Confirm before unloading the UI and session resources", Func = function()
+            Window:AddDialog("Fluffy_UnloadHub", {
+                Title = "Unload Hub?",
+                Description = "Stop this Fluffy session and clean up its connections, hooks and overlays? Saved profiles are kept.",
+                FooterButtons = {
+                    { Id = "Cancel", Title = "Cancel", Variant = "Secondary", Order = 1 },
+                    { Id = "Unload", Title = "Unload", Variant = "Destructive", Order = 2, Callback = function() ClientCtx.Unload() end },
+                },
+            })
+        end })
     end
 
-    -- SaveManager gets the full clean right column of Settings
+    -- The addon owns theme colors; legacy profiles with ThemeSelect are migrated on load without polluting new configs.
+    if ThemeManager then
+        local requestedLegacyTheme = S.ui.theme
+        ThemeManager:SetLibrary(Library)
+        ThemeManager:SetFolder("Fluffy")
+        local themeBox = ThemeManager:ApplyToTab(tabCfg, "palette")
+        local legacyThemeAliases = {
+            ["Obsidian Rose"] = "Jester", ["Nordic Slate"] = "Nord",
+            ["Catppuccin Mocha"] = "Catppuccin", ["Midnight Espresso"] = "Gruvbox",
+            ["Deep Ocean"] = "Oceanic Next", ["Strawberry Milk"] = "Jester",
+        }
+        local themePicker = Library.Options and Library.Options.ThemeManager_ThemeList
+        if themeBox and themePicker then
+            local themeNames = {}
+            for name in pairs(ThemeManager.BuiltInThemes) do table.insert(themeNames, name) end
+            for name in pairs(legacyThemeAliases) do table.insert(themeNames, name) end
+            table.sort(themeNames)
+            if themePicker.Value and not table.find(themeNames, themePicker.Value) then table.insert(themeNames, themePicker.Value) end
+            local syncingTheme = true
+            local function applyLegacyThemeName(rawName)
+                if type(rawName) ~= "string" or rawName == "" then return end
+                local name = legacyThemeAliases[rawName] or rawName
+                S.ui.theme = name
+                syncingTheme = true
+                if not table.find(themePicker.Values, name) then
+                    local values = table.clone(themePicker.Values)
+                    table.insert(values, name)
+                    themePicker:SetValues(values)
+                end
+                themePicker:SetValue(name)
+                syncingTheme = false
+            end
+            ui.applyLegacyTheme = applyLegacyThemeName
+            local legacyTheme = themeBox:AddDropdown("ThemeSelect", {
+                Text = "Legacy Theme", Default = themePicker.Value or "Default", Values = themeNames,
+                Visible = false, Searchable = true, MaxVisibleDropdownItems = 6,
+                Callback = function(v)
+                    if syncingTheme then return end
+                    applyLegacyThemeName(v)
+                end,
+            })
+            local originalThemeChanged = themePicker.Changed
+            themePicker:OnChanged(function(v)
+                if originalThemeChanged then originalThemeChanged(v) end
+                S.ui.theme = v or "Default"
+                if not v or syncingTheme then return end
+                syncingTheme = true
+                if not table.find(legacyTheme.Values, v) then
+                    local values = table.clone(legacyTheme.Values)
+                    table.insert(values, v)
+                    legacyTheme:SetValues(values)
+                end
+                legacyTheme:SetValue(v)
+                syncingTheme = false
+            end)
+            syncingTheme = false
+            if requestedLegacyTheme and requestedLegacyTheme ~= "Default" then legacyTheme:SetValue(requestedLegacyTheme) end
+        end
+    end
+
+    -- Preserve the existing folder, migration wrapper and auto-exec autoload override.
     if SaveManager then
-        pcall(function()
+        local okConfig, configError = pcall(function()
             SaveManager:SetLibrary(Library)
             SaveManager:IgnoreThemeSettings()
-            SaveManager:SetIgnoreIndexes({ "MenuKeybind", "AcReportGuard", "TravelKind", "TravelDestination", "BowSettingsOpen", "ParryAdvancedTiming" })
+            SaveManager:SetIgnoreIndexes({ "ThemeSelect", "MenuKeybind", "KeybindMenuOpen", "TabLayoutSelect", "DPIScaleSelect", "AcReportGuard", "TravelKind", "TravelDestination", "BowSettingsOpen", "ParryAdvancedTiming" })
             if type(SaveManager.LoadJSON) == "function" then
                 local originalLoadJSON = SaveManager.__CompactOriginalLoadJSON or SaveManager.LoadJSON
                 SaveManager.__CompactOriginalLoadJSON = originalLoadJSON
                 SaveManager.LoadJSON = function(self, content)
                     local ok, decoded = pcall(HttpService.JSONDecode, HttpService, content)
                     if ok and type(decoded) == "table" and type(decoded.objects) == "table" then
+                        local legacyThemeValue, hasThemeManagerKey = nil, false
+                        for _, obj in ipairs(decoded.objects) do
+                            if obj.idx == "ThemeSelect" and type(obj.value) == "string" then
+                                legacyThemeValue = obj.value
+                            elseif type(obj.idx) == "string" and obj.idx:sub(1, 13) == "ThemeManager_" then
+                                hasThemeManagerKey = true
+                            end
+                        end
+                        if legacyThemeValue and not hasThemeManagerKey and type(ui.applyLegacyTheme) == "function" then
+                            pcall(ui.applyLegacyTheme, legacyThemeValue)
+                        end
                         content = HttpService:JSONEncode(migrateCompactConfig(decoded))
                     end
                     return originalLoadJSON(self, content)
                 end
             end
             SaveManager:SetFolder("Fluffy/Eldforge")
-            SaveManager:BuildConfigSection(tabCfg)
+            local configBox = SaveManager:BuildConfigSection(tabCfg, "folder-cog")
+            if configBox and type(configBox.Elements) == "table" then
+                for _, element in ipairs(configBox.Elements) do
+                    if element.Text == "Clear Autoload" or element.Text == "Delete" then
+                        element.Risky = true
+                        if element.Label then
+                            element.Label.TextColor3 = Library.Scheme.RedColor
+                            if Library.Registry and Library.Registry[element.Label] then
+                                Library.Registry[element.Label].TextColor3 = "RedColor"
+                            end
+                        end
+                        if element.Stroke then
+                            element.Stroke.Color = Library.Scheme.RedColor
+                            if Library.Registry and Library.Registry[element.Stroke] then
+                                Library.Registry[element.Stroke].Color = "RedColor"
+                            end
+                        end
+                        if type(element.UpdateColors) == "function" then element:UpdateColors() end
+                    end
+                end
+            end
             if not ClientCtx.SkipUIAutoload then SaveManager:LoadAutoloadConfig() end
         end)
+        if not okConfig then
+            warn("[Eldforge UI Config] " .. tostring(configError))
+            notify("Configuration", "Profile controls could not initialize: " .. tostring(configError), 4)
+        end
     end
     applyHideName(S.ui.hideName)
 
@@ -18916,7 +19276,6 @@ do
         if type(ClientCtx.ensureNamecallHook) == "function" then ClientCtx.ensureNamecallHook() end
     end
     enableAlwaysOnGuard()
-    uiReady = true
 
     -- ========================================================================
     -- LIVE HEARTBEAT & TELEMETRY REFRESH LOOP
@@ -18925,43 +19284,64 @@ do
     ClientCtx.UIHeartbeatThread = spawnLoop("UIHeartbeat", function()
         if not isAliveEpoch() then return end
 
+        -- Safety guard must remain active even while the menu is minimized.
+        local cs = ClientCtx.Combat
+        if cs and cs.movement and cs.movement.blocked then
+            for _, id in ipairs({ "FarmEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "FastM1" }) do
+                local toggle = Library.Toggles and Library.Toggles[id]
+                if toggle and toggle.Value then toggle:SetValue(false) end
+            end
+        end
+
         local lv  = tostring(getStatVal("Level") or 0)
+        local wUid = tostring(getEquippedToolInfo() or LocalPlayer:GetAttribute("EqWeapon") or "Unarmed")
+        if type(setthreadidentity) == "function" then pcall(setthreadidentity, 8) end
+
+        pcall(function()
+            local active = false
+            for _, id in ipairs({ "FarmEnabled", "FastM1", "AutoInstaKill", "ParryEnabled", "ParryVisualizer", "ParryRecording", "SilentAimEnabled", "LockEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "MineEnabled", "ChopEnabled", "HarvestEnabled", "AutoFish", "FlyEnabled", "WsEnabled", "JhEnabled", "Noclip", "AutoHealItem", "AutoStats", "AutoRespawn", "TpDeath", "EspEnabled", "RadarHud", "BossNotifier", "FovEnabled" }) do
+                local toggle = Library.Toggles[id]
+                if toggle and toggle.Value then active = true; break end
+            end
+            local paused = cs and ((cs.movement and cs.movement.blocked) or cs.playerGuardPaused or cs.acAlertPaused)
+            local detail = ("Lv.%s · %s · %dfps"):format(lv, wUid, math.round(curFps))
+            if active then
+                if paused then
+                    Window:SetScriptStatus("Paused", "Client guard paused active features")
+                else
+                    Window:ReportScriptHeartbeat(detail)
+                end
+            else
+                Window:SetScriptStatus("Idle", "No active features")
+            end
+        end)
+
+        -- Skip hidden label & footer mutations while minimized so background overhead stays near zero.
+        if Library.Toggled == false then
+            task.wait(0.6)
+            return
+        end
+
         local sp  = tostring(getStatVal("SkillPoints") or 0)
         local rc  = tostring(getStatVal("Race") or LocalPlayer:GetAttribute("Race") or "Human")
         local cls = tostring(LocalPlayer:GetAttribute("Class") or "None")
-        local wUid = tostring(getEquippedToolInfo() or LocalPlayer:GetAttribute("EqWeapon") or "Unarmed")
-        if type(setthreadidentity) == "function" then pcall(setthreadidentity, 8) end
         local pingMs = math.floor(getPingSec() * 1000)
 
         pcall(function()
-            Window:ReportScriptHeartbeat(("Lv.%s · %s · %dfps"):format(lv, wUid, math.round(curFps)))
-            Window:SetFooterRight(("Lv.%s · %dms · %dfps · %s"):format(lv, pingMs, math.round(curFps), editionBadge))
-        end)
-
-        pcall(function()
-            if type(ClientCtx.updateMenuPill) == "function" then
-                local cs = ClientCtx.Combat
-                local paused = cs and ((cs.movement and cs.movement.blocked) or cs.playerGuardPaused or cs.acAlertPaused)
-                local pillTxt = ("%d fps · %d ms"):format(math.round(curFps), pingMs)
-                local pillCol = paused and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(156, 163, 180)
-                ClientCtx.updateMenuPill(pillTxt, pillCol)
+            local footerRight = ("Lv.%s · %dms · %dfps"):format(lv, pingMs, math.round(curFps))
+            if ui.lastFooterRight ~= footerRight then
+                ui.lastFooterRight = footerRight
+                Window:SetFooterRight(footerRight)
             end
         end)
 
         pcall(function()
-            local cs = ClientCtx.Combat
             local targetTxt = cs and cs.currentTargetName or "Idle"
             local wCatTxt = (cs and cs.currentWeaponCat) and (" [" .. tostring(cs.currentWeaponCat) .. "]") or ""
             local guardTxt = (cs and cs.playerGuardPaused) and " [PAUSED: PLAYER]" or ""
             local movementTxt = (cs and cs.movement and cs.movement.blocked) and " [PAUSED: CORRECTION]" or ""
             ui.lblFarmStatus:SetText(("Target: %s%s%s%s"):format(targetTxt, wCatTxt, guardTxt, movementTxt))
             if ui.lblInstaKillStatus and ClientCtx.InstaKill then ui.lblInstaKillStatus:SetText("IK: " .. ClientCtx.InstaKill.status) end
-            if cs and cs.movement and cs.movement.blocked then
-                for _, id in ipairs({ "FarmEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "FastM1" }) do
-                    local toggle = Library.Toggles and Library.Toggles[id]
-                    if toggle and toggle.Value then toggle:SetValue(false) end
-                end
-            end
 
             ui.lblRecorder:SetText(("%s | Events: %d | Sets: %d"):format(S.parry.recording and "Recording" or "Idle", #PE.records, PE.learnedCount))
             ui.lblParryStats:SetText(("DB: %d · Blk %d (%d perf) · Ddg %d (%d perf)")
