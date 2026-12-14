@@ -840,11 +840,6 @@ do
             Text = "Scan Range", Default = S.gather.scanRange, Min = 200, Max = 3000, Rounding = 0, Suffix = " st",
             Callback = function(v) S.gather.scanRange = v end,
         })
-        gbLeft:AddToggle("GatherUnderground", {
-            Text = "Underground Gather", Default = S.gather.stealthUnder, Risky = true,
-            Tooltip = "Positions beneath ore/herb nodes while gathering (keep OFF for lowest detection risk)",
-            Callback = function(v) S.gather.stealthUnder = v end,
-        })
         gbLeft:AddButton({ Text = "Collect Ready Chests", Func = function() task.spawn(ClientCtx.collectAllReadyCoinChestsNow) end })
         ui.lblGatherStatus = gbLeft:AddLabel("Gather: Idle | Nodes: 0 | Chests: 0", true)
 
@@ -1437,6 +1432,7 @@ do
         S.ui.safeGlide = true
         S.ui.groundedMovement = false
         S.gather.glideNodes = true
+        S.gather.stealthUnder = nil
         S.ui.glideSpeed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 26, 65)
         S.player.flySpeed = math.clamp(tonumber(S.player.flySpeed) or 52, 20, 65)
         if S.farm.posMode == "Above" then
@@ -1544,7 +1540,8 @@ do
             if qs then
                 ui.lblStoryStatus:SetText(("Quest: %s (%s) · %d/%d"):format(qs.storyQuestName, qs.storyObjText, qs.storyDoneCount, qs.storyTotalCount))
                 ui.lblQuestStatus:SetText(("Rank %s (%d/%d) | Hunt: %s | Bounty: %s"):format(qs.guildRank, qs.guildDone, qs.guildTotal, qs.activeHuntText, qs.bountyText))
-                ui.lblGatherStatus:SetText(("Gather: %s | Nodes: %d | Chests: %d"):format(tostring(qs.gatherStatus or "Idle"), tonumber(qs.nodesGathered) or 0, tonumber(qs.chestsLooted) or 0))
+                local trapSuffix = ((tonumber(qs.honeypotsSkipped) or 0) > 0) and (" | Traps: " .. tostring(qs.honeypotsSkipped)) or ""
+                ui.lblGatherStatus:SetText(("Gather: %s | Nodes: %d | Chests: %d%s"):format(tostring(qs.gatherStatus or "Idle"), tonumber(qs.nodesGathered) or 0, tonumber(qs.chestsLooted) or 0, trapSuffix))
             end
 
             local fs = ClientCtx.FishState

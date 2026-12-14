@@ -507,7 +507,6 @@ local S = {
         relicsDrops    = true,
         scanRange      = 1500,
         glideNodes     = true,
-        stealthUnder   = false,
         mineArea       = "All Areas", -- All Areas | Current Area | Glimmerdeep Cavern | Silvervein Mine | Goblin Warrens | Hearthvale East | Gloomfen North | Fangwood Ridge | Hearthvale
         mineAreaRadius = 220,
         mineAnchorPos  = nil,
@@ -2422,10 +2421,90 @@ do
         corrEvents = {}
     end
 end
+local HONEYPOT_ATTR_PATTERNS = {
+    "honeypot", "honey_pot", "baitore", "baitnode", "trapore", "trapnode",
+    "fakeore", "fakenode", "decoyore", "decoynode", "ac_trap", "actrap", "acflag", "anticheat",
+}
+-- Verified server-spawned Glimmerdeep Cavern sealed-Fill EldriteOre honeypots (PlaceVersion 8781, K1112r).
+-- Kept as belt-and-suspenders in case a future server patch stops replicating the HoneypotOreK1112r attribute.
+local KNOWN_HONEYPOT_ELDRITE_POS = {
+    Vector3.new(-1044.3, 77.3, -154.9),
+    Vector3.new(-1028.5, 77.3, -220.5),
+}
+
+local function hasHoneypotAttrOn(obj)
+    if not obj or type(obj.GetAttribute) ~= "function" then return false, nil end
+    local okExact, exactVal = pcall(obj.GetAttribute, obj, "HoneypotOreK1112r")
+    if okExact and exactVal ~= nil and exactVal ~= false and exactVal ~= 0 and exactVal ~= "" then
+        return true, "attr:HoneypotOreK1112r"
+    end
+    if type(obj.GetAttributes) == "function" then
+        local okA, attrs = pcall(obj.GetAttributes, obj)
+        if okA and type(attrs) == "table" then
+            for k, v in pairs(attrs) do
+                if v ~= nil and v ~= false and v ~= 0 and v ~= "" then
+                    local kl = string.lower(tostring(k))
+                    for _, pat in ipairs(HONEYPOT_ATTR_PATTERNS) do
+                        if kl:find(pat, 1, true) then
+                            return true, "attr:" .. tostring(k)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false, nil
+end
+
+local function isHoneypotNode(inst, prompt)
+    if not inst then return false, nil end
+    local hit, reason = hasHoneypotAttrOn(inst)
+    if hit then return true, reason end
+    if inst:IsA("Model") and inst.PrimaryPart then
+        hit, reason = hasHoneypotAttrOn(inst.PrimaryPart)
+        if hit then return true, reason end
+    end
+    if prompt then
+        hit, reason = hasHoneypotAttrOn(prompt)
+        if hit then return true, "prompt_" .. tostring(reason) end
+        if prompt.Parent and prompt.Parent ~= inst then
+            hit, reason = hasHoneypotAttrOn(prompt.Parent)
+            if hit then return true, "promptParent_" .. tostring(reason) end
+        end
+    end
+    if CollectionService and type(CollectionService.GetTags) == "function" then
+        local okT, tags = pcall(CollectionService.GetTags, CollectionService, inst)
+        if okT and type(tags) == "table" then
+            for _, tag in ipairs(tags) do
+                local tl = string.lower(tostring(tag))
+                for _, pat in ipairs(HONEYPOT_ATTR_PATTERNS) do
+                    if tl:find(pat, 1, true) then
+                        return true, "tag:" .. tostring(tag)
+                    end
+                end
+            end
+        end
+    end
+    local nLow = string.lower(tostring(inst.Name or ""))
+    if nLow:find("eldrite", 1, true) then
+        local pos = getModelPos(inst)
+        if pos then
+            for _, hpPos in ipairs(KNOWN_HONEYPOT_ELDRITE_POS) do
+                if (pos - hpPos).Magnitude <= 16 then
+                    return true, "coord:GlimmerdeepHoneypotEldrite"
+                end
+            end
+        end
+    end
+    return false, nil
+end
+
 ClientCtx.getChar        = getChar
 ClientCtx.getHRP         = getHRP
 ClientCtx.getHum         = getHum
 ClientCtx.getModelPos    = getModelPos
+ClientCtx.isHoneypotNode = isHoneypotNode
+ClientCtx.HoneypotLog    = {}
 ClientCtx.getMobHP       = getMobHP
 ClientCtx.isMobAlive     = isMobAlive
 ClientCtx.isBossModel    = isBossModel

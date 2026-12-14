@@ -21,6 +21,7 @@ do (function()
     local findGroundY        = ClientCtx.findGroundY
     local moveToCFrame       = ClientCtx.moveToCFrame
     local triggerPrompt      = ClientCtx.triggerPrompt
+    local isHoneypotNode     = ClientCtx.isHoneypotNode
     local notify             = ClientCtx.notify
 
     ClientCtx.QuestsState = {
@@ -37,9 +38,36 @@ do (function()
         storyTotalCount = 27,
         chestsLooted    = 0,
         nodesGathered   = 0,
+        honeypotsSkipped = 0,
         gatherStatus    = "Idle",
     }
     local QS = ClientCtx.QuestsState
+    local honeypotBlacklist = setmetatable({}, { __mode = "k" })
+
+    local function checkAndBlacklistHoneypot(inst, pp)
+        if not inst then return false, nil end
+        local cached = honeypotBlacklist[inst]
+        if cached then return true, cached end
+        if type(isHoneypotNode) ~= "function" then return false, nil end
+        local isHp, reason = isHoneypotNode(inst, pp)
+        if isHp then
+            local why = tostring(reason or "honeypot")
+            honeypotBlacklist[inst] = why
+            QS.honeypotsSkipped = (tonumber(QS.honeypotsSkipped) or 0) + 1
+            local log = ClientCtx.HoneypotLog
+            if type(log) == "table" and #log < 50 then
+                local p = getModelPos(inst)
+                table.insert(log, {
+                    name = tostring(inst.Name),
+                    reason = why,
+                    pos = p and { math.floor(p.X + 0.5), math.floor(p.Y + 0.5), math.floor(p.Z + 0.5) } or nil,
+                    at = os.clock(),
+                })
+            end
+            return true, why
+        end
+        return false, nil
+    end
     local function isGuardPaused()
         local c = ClientCtx.Combat
         return c ~= nil and (c.playerGuardPaused == true or c.acAlertPaused == true or (c.movement and c.movement.blocked == true))
@@ -1342,11 +1370,13 @@ do (function()
                 local hp = tonumber(node:GetAttribute("Health"))
                 if not hp or hp > 0 then
                     local pp = findPromptIn(node)
-                    local p = getModelPos(node)
-                    local nameMatch = (tLow == "" or node.Name:lower():find(tLow, 1, true) ~= nil)
-                    if pp and pp.Enabled and p and nameMatch then
-                        local d = (p - myPos).Magnitude
-                        if d < bestD then bestD = d; bestNode = node; bestPP = pp end
+                    if not checkAndBlacklistHoneypot(node, pp) then
+                        local p = getModelPos(node)
+                        local nameMatch = (tLow == "" or node.Name:lower():find(tLow, 1, true) ~= nil)
+                        if pp and pp.Enabled and p and nameMatch then
+                            local d = (p - myPos).Magnitude
+                            if d < bestD then bestD = d; bestNode = node; bestPP = pp end
+                        end
                     end
                 end
             end
@@ -1358,10 +1388,12 @@ do (function()
                     local hp = tonumber(node:GetAttribute("Health"))
                     if not hp or hp > 0 then
                         local pp = findPromptIn(node)
-                        local p = getModelPos(node)
-                        if pp and pp.Enabled and p then
-                            local d = (p - myPos).Magnitude
-                            if d < bestD then bestD = d; bestNode = node; bestPP = pp end
+                        if not checkAndBlacklistHoneypot(node, pp) then
+                            local p = getModelPos(node)
+                            if pp and pp.Enabled and p then
+                                local d = (p - myPos).Magnitude
+                                if d < bestD then bestD = d; bestNode = node; bestPP = pp end
+                            end
                         end
                     end
                 end
@@ -2083,23 +2115,13 @@ do (function()
         return true, nil
     end
 
-    local function setGatherStealth(on)
-        if ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement() then on = false end
-        local active = on == true
-        if type(ClientCtx.setSwimHold) == "function" then
-            ClientCtx.setSwimHold("Gather", active)
-            if not active and type(ClientCtx.setPhysicsHold) == "function" then
-                ClientCtx.setPhysicsHold("Gather", false)
-            end
-        elseif type(ClientCtx.setPhysicsHold) == "function" then
-            ClientCtx.setPhysicsHold("Gather", active)
-        end
-        if type(ClientCtx.setNoclipOwner) == "function" then
-            ClientCtx.setNoclipOwner("Gather", active)
-        end
-    end
+    -- Underground gather/mining removed; ensure no stale Gather owner remains on cleanup.
     if type(ClientCtx.regCleanup) == "function" then
-        ClientCtx.regCleanup(function() setGatherStealth(false) end)
+        ClientCtx.regCleanup(function()
+            if type(ClientCtx.setSwimHold) == "function" then pcall(ClientCtx.setSwimHold, "Gather", false) end
+            if type(ClientCtx.setPhysicsHold) == "function" then pcall(ClientCtx.setPhysicsHold, "Gather", false) end
+            if type(ClientCtx.setNoclipOwner) == "function" then pcall(ClientCtx.setNoclipOwner, "Gather", false) end
+        end)
     end
 
     local function findAggressiveHiveBees()
@@ -2138,7 +2160,6 @@ do (function()
             local list = findAggressiveHiveBees()
             local first = list[1]
             if not first then break end
-            setGatherStealth(false)
             local bee = first.mob
             QS.gatherStatus = ("Killing Bee (%d left)"):format(#list)
             local beeStart = os.clock()
@@ -2172,7 +2193,9 @@ do (function()
         ["Iron Ore"] = { Vector3.new(1274, -70, -72) },
         ["Silver Ore"] = { Vector3.new(1462, -48, -224) },
         ["Mithril Ore"] = { Vector3.new(-240, 60, 1884) },
-        ["Eldrite Ore"] = { Vector3.new(-1048, 84, -221) },
+        -- Real EldriteOre only spawns in Zone B (Bonegrave / HydraLair / BossZones) per GatherData;
+        -- Glimmerdeep Cavern EldriteOres are server HoneypotOreK1112r traps.
+        ["Eldrite Ore"] = { Vector3.new(-1020, 80, -1750), Vector3.new(-1860, 40, -640) },
         Moss            = { Vector3.new(1768, -64, 324), Vector3.new(1367, -85, 104) },
         Cotton          = { Vector3.new(1450, -78, 70), Vector3.new(970, -88, 85) },
         Vitalcap        = { Vector3.new(1504, -81, -63), Vector3.new(1686, 54, 849) },
@@ -2232,6 +2255,7 @@ do (function()
         local skipReason = nil
 
         local function pushNode(inst, kind, pp, isHoldResource, priorityBonus)
+            if checkAndBlacklistHoneypot(inst, pp) then return end
             if (gatherBlacklist[inst] or 0) > now then return end
             local pos = getPromptWorldPos(pp, inst)
             if not pos then return end
@@ -2461,29 +2485,109 @@ do (function()
         return best
     end
 
+    local function getGatherStandingClearance()
+        local hum = getHum()
+        local root = getHRP()
+        if hum and root then
+            local isR6 = Enum and Enum.HumanoidRigType and hum.RigType == Enum.HumanoidRigType.R6
+            if isR6 then return 3.0 end
+            local hh = tonumber(hum.HipHeight) or 2.0
+            local halfY = (root.Size and root.Size.Y or 2.0) * 0.5
+            return math.clamp(hh + halfY, 2.6, 4.2)
+        end
+        return 3.0
+    end
+
+    local function buildGatherRayParams(ignoreInst)
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        local excl = {}
+        local char = getChar()
+        if char then table.insert(excl, char) end
+        if ignoreInst then table.insert(excl, ignoreInst) end
+        for _, folderName in ipairs({ "Mobs", "Characters", "Visuals", "EldforgeAddonsFX", "_MobFx" }) do
+            local f = Workspace:FindFirstChild(folderName)
+            if f then table.insert(excl, f) end
+        end
+        rp.FilterDescendantsInstances = excl
+        return rp
+    end
+
+    -- Cave-safe local floor resolver: raycasts locally near refY so indoor caverns/mines
+    -- (Glimmerdeep Cavern, Silvervein Mine, etc.) never snap onto the mountain roof above Y=350.
+    local function resolveLocalGatherFloorY(x, z, refY, rp)
+        local clearance = getGatherStandingClearance()
+        for _, lift in ipairs({ 5.5, 2.5 }) do
+            local hit = Workspace:Raycast(Vector3.new(x, refY + lift, z), Vector3.new(0, -(lift + 12), 0), rp)
+            if hit and hit.Instance and hit.Instance.CanCollide then
+                local gy = hit.Position.Y + clearance
+                if gy >= (refY - 7.5) and gy <= (refY + 6.0) then
+                    return gy, hit.Position.Y
+                end
+            end
+        end
+        return nil, nil
+    end
+
+    local GATHER_ANGLE_OFFSETS = {
+        0,
+        math.rad(45), math.rad(-45),
+        math.rad(90), math.rad(-90),
+        math.rad(135), math.rad(-135),
+        math.rad(180),
+    }
+
     local function computeGatherStandCF(target)
-        local grounded = ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement()
         local pp = target.prompt
         local maxAct = (pp and pp.MaxActivationDistance) or 8
-        local safeDist = math.clamp(maxAct * 0.55, 2.2, 4.8)
-        local p = getPromptWorldPos(pp,target.inst) or target.pos
-        if target.kind=="Tree" and (grounded or not S.gather.stealthUnder) then
-            return computeTreeGatherStandCF(target,p,maxAct,safeDist)
-        end
-        if S.gather.stealthUnder and not grounded then
-            return CFrame.new(p.X, p.Y - math.min(4.2, safeDist), p.Z)
+        local safeDist = math.clamp(maxAct * 0.55, 2.6, 4.8)
+        local p = getPromptWorldPos(pp, target.inst) or target.pos
+        if target.kind == "Tree" then
+            return computeTreeGatherStandCF(target, p, maxAct, safeDist)
         end
         local hrp = getHRP()
-        local dir = hrp and Vector3.new(hrp.Position.X - p.X, 0, hrp.Position.Z - p.Z) or Vector3.new(0, 0, 1)
-        if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, 1) end
-        dir = dir.Unit
-        local standXZ = p + dir * safeDist
-        local gy = findGroundY(standXZ.X, standXZ.Z, p.Y + 10)
-        if math.abs(gy - p.Y) > 8 then
-            gy = p.Y + 0.5
+        local baseDir = hrp and Vector3.new(hrp.Position.X - p.X, 0, hrp.Position.Z - p.Z) or Vector3.new(0, 0, 1)
+        if baseDir.Magnitude < 0.05 then baseDir = Vector3.new(0, 0, 1) end
+        baseDir = baseDir.Unit
+
+        local rp = buildGatherRayParams(target.inst)
+        local probeOrigin = Vector3.new(p.X, p.Y + 1.5, p.Z)
+        local fallbackStand = nil
+        local blockedCount = 0
+
+        for _, ang in ipairs(GATHER_ANGLE_OFFSETS) do
+            local c, s = math.cos(ang), math.sin(ang)
+            local dir = Vector3.new(baseDir.X * c - baseDir.Z * s, 0, baseDir.X * s + baseDir.Z * c)
+            local candXZ = p + dir * safeDist
+            -- Reject positions embedded behind or inside a cave wall / solid rock
+            local wallRay = Workspace:Raycast(probeOrigin, Vector3.new(dir.X * (safeDist + 1.2), 0, dir.Z * (safeDist + 1.2)), rp)
+            local blocked = wallRay and wallRay.Instance and wallRay.Instance.CanCollide and wallRay.Distance < (safeDist + 0.6)
+            if blocked then blockedCount = blockedCount + 1 end
+            local gy = resolveLocalGatherFloorY(candXZ.X, candXZ.Z, p.Y, rp)
+            if gy then
+                local standPos = Vector3.new(candXZ.X, gy, candXZ.Z)
+                if (standPos - p).Magnitude <= (maxAct - 0.5) then
+                    local standCF = CFrame.lookAt(standPos, Vector3.new(p.X, gy, p.Z))
+                    if not blocked then
+                        -- Confirm headroom at standing spot is clear of low cave walls/ledges
+                        local headHit = Workspace:Raycast(Vector3.new(standPos.X, gy - 1.5, standPos.Z), Vector3.new(0, 3.2, 0), rp)
+                        if not (headHit and headHit.Instance and headHit.Instance.CanCollide) then
+                            return standCF
+                        end
+                    end
+                    if not fallbackStand then fallbackStand = standCF end
+                end
+            end
         end
-        local standPos = Vector3.new(standXZ.X, gy, standXZ.Z)
-        return CFrame.lookAt(standPos, Vector3.new(p.X, gy, p.Z))
+
+        if fallbackStand then return fallbackStand end
+        -- If an ore is completely sealed inside collidable rock in all 8 directions, refuse to enter it.
+        if target.kind == "Ore" and blockedCount >= #GATHER_ANGLE_OFFSETS then
+            return nil
+        end
+        local localY = resolveLocalGatherFloorY(p.X, p.Z, p.Y, rp) or (p.Y + 1.5)
+        local fallbackPos = Vector3.new(p.X + baseDir.X * 2.2, localY, p.Z + baseDir.Z * 2.2)
+        return CFrame.lookAt(fallbackPos, Vector3.new(p.X, localY, p.Z))
     end
     ClientCtx.computeGatherStandCF = computeGatherStandCF
     ClientCtx.isTreeGatherPositionClear = isTreeGatherPositionClear
@@ -2491,13 +2595,11 @@ do (function()
     spawnLoop("AutoGather", function()
         S.gather.enabled = (S.gather.mineEnabled == true) or (S.gather.chopEnabled == true) or (S.gather.harvestEnabled == true)
         if not S.gather.enabled or isGuardPaused() then
-            setGatherStealth(false)
             QS.gatherStatus = S.gather.enabled and "Paused" or "Idle"
             task.wait(0.35)
             return
         end
         if not isLocalAlive() or (type(ClientCtx.isCharacterDeployed) == "function" and not ClientCtx.isCharacterDeployed()) then
-            setGatherStealth(false)
             QS.gatherStatus = "Dead / Menu"
             task.wait(0.35)
             return
@@ -2517,7 +2619,6 @@ do (function()
         end
         local target = nodes[1]
         if not target then
-            setGatherStealth(false)
             if skipReason then
                 QS.gatherStatus = "Waiting (" .. skipReason .. ")"
                 if (os.clock() - lastTierWarnAt) >= 15 and skipReason:find("Need Tier", 1, true) then
@@ -2532,35 +2633,38 @@ do (function()
             -- StreamingEnabled fallback: move toward a known biome anchor matching selected tree/ore filters
             -- When Mining Area lock is active, NEVER hop to cross-map ore anchors!
             local anchors = {}
+            local INDOOR_ORE_ANCHORS = { ["Mithril Ore"] = true }
             if S.gather.chopEnabled and hasSelectedFilter(S.gather.treeTargets) then
                 for cat, on in pairs(S.gather.treeTargets) do
                     if on and RESOURCE_ZONE_ANCHORS[cat] then
-                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[cat]) do table.insert(anchors, pos) end
+                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[cat]) do table.insert(anchors, { pos = pos, indoor = false }) end
                     end
                 end
             end
             if S.gather.mineEnabled and mineAreaPos == nil and hasSelectedFilter(S.gather.oreTargets) then
                 for ore, on in pairs(S.gather.oreTargets) do
                     if on and RESOURCE_ZONE_ANCHORS[ore] then
-                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[ore]) do table.insert(anchors, pos) end
+                        local isIndoor = INDOOR_ORE_ANCHORS[ore] == true
+                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[ore]) do table.insert(anchors, { pos = pos, indoor = isIndoor }) end
                     end
                 end
             end
             if S.gather.harvestEnabled and S.gather.herbs and hasSelectedFilter(S.gather.herbTargets) then
                 for herb, on in pairs(S.gather.herbTargets) do
                     if on and RESOURCE_ZONE_ANCHORS[herb] then
-                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[herb]) do table.insert(anchors, pos) end
+                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[herb]) do table.insert(anchors, { pos = pos, indoor = false }) end
                     end
                 end
             end
             if #anchors > 0 then
                 gatherAnchorIdx = (gatherAnchorIdx % #anchors) + 1
-                local anchorPos = anchors[gatherAnchorIdx]
+                local anchorEntry = anchors[gatherAnchorIdx]
+                local anchorPos = anchorEntry.pos
                 local hrpCur = getHRP()
                 if hrpCur and (hrpCur.Position - anchorPos).Magnitude > 140 then
                     QS.gatherStatus = ("Traveling -> biome (%.0fm)"):format((hrpCur.Position - anchorPos).Magnitude)
-                    local gy = findGroundY(anchorPos.X, anchorPos.Z, anchorPos.Y + 40)
-                    moveToCFrame(CFrame.new(anchorPos.X, gy + 2, anchorPos.Z), not S.gather.glideNodes, function()
+                    local targetY = anchorEntry.indoor and (anchorPos.Y + 2) or (findGroundY(anchorPos.X, anchorPos.Z, anchorPos.Y + 40) + 2)
+                    moveToCFrame(CFrame.new(anchorPos.X, targetY, anchorPos.Z), false, function()
                         return S.gather.enabled and not isGuardPaused()
                     end)
                     task.wait(0.4)
@@ -2572,7 +2676,7 @@ do (function()
                 if hrpCur and (hrpCur.Position - mineAreaPos).Magnitude > stayThreshold then
                     QS.gatherStatus = ("Traveling -> %s (%.0fm)"):format(mineAreaName, (hrpCur.Position - mineAreaPos).Magnitude)
                     local targetY = mineAreaIndoor and (mineAreaPos.Y + 2) or (findGroundY(mineAreaPos.X, mineAreaPos.Z, mineAreaPos.Y + 40) + 2)
-                    moveToCFrame(CFrame.new(mineAreaPos.X, targetY, mineAreaPos.Z), not S.gather.glideNodes, function()
+                    moveToCFrame(CFrame.new(mineAreaPos.X, targetY, mineAreaPos.Z), false, function()
                         return S.gather.enabled and not isGuardPaused()
                     end)
                     task.wait(0.4)
@@ -2592,20 +2696,25 @@ do (function()
             ClientCtx.clearCombatHold()
         end
 
+        -- Defense-in-depth honeypot gate right before travel & interaction
+        if checkAndBlacklistHoneypot(target.inst, target.prompt) then
+            QS.gatherStatus = "Skipped honeypot trap"
+            task.wait(0.1)
+            return
+        end
+
         QS.gatherStatus = ("Moving -> %s (%.0fm)"):format(tostring(target.inst.Name), target.dist)
         local destCF = computeGatherStandCF(target)
         if not destCF then
             gatherBlacklist[target.inst] = os.clock()+20
-            QS.gatherStatus = "No safe position outside tree"
-            setGatherStealth(false)
+            QS.gatherStatus = target.kind == "Ore" and "Skipped sealed/unreachable ore" or "No safe position outside tree"
             task.wait(0.2)
             return
         end
-        local okMove = moveToCFrame(destCF, not S.gather.glideNodes, function()
+        local okMove = moveToCFrame(destCF, false, function()
             return S.gather.enabled and not isGuardPaused()
         end)
         if not okMove or not S.gather.enabled or isGuardPaused() or not target.inst.Parent then
-            setGatherStealth(false)
             task.wait(0.15)
             return
         end
@@ -2613,13 +2722,13 @@ do (function()
         local livePos = getPromptWorldPos(target.prompt, target.inst)
         local maxAct = (target.prompt and target.prompt.MaxActivationDistance) or 8
         local hrpNow = getHRP()
-        local treeOutside = target.kind=="Tree" and (ClientCtx.isGroundedMovement() or not S.gather.stealthUnder)
+        local treeOutside = (target.kind == "Tree")
         if livePos and hrpNow and ((hrpNow.Position - livePos).Magnitude > (maxAct - 0.3)
             or (treeOutside and not isTreeGatherPositionClear(target,hrpNow.Position))) then
             -- Re-snap closer if target shifted slightly
             local retryCF = computeGatherStandCF(target)
             if retryCF then
-                moveToCFrame(retryCF, not S.gather.glideNodes, function()
+                moveToCFrame(retryCF, false, function()
                     return S.gather.enabled and not isGuardPaused()
                 end)
             end
@@ -2628,19 +2737,17 @@ do (function()
             if not retryCF or (livePos and hrpNow and ((hrpNow.Position - livePos).Magnitude > maxAct
                 or (treeOutside and not isTreeGatherPositionClear(target,hrpNow.Position)))) then
                 gatherBlacklist[target.inst] = os.clock() + 15
-                setGatherStealth(false)
                 task.wait(0.1)
                 return
             end
         end
 
-        if S.gather.stealthUnder then
-            setGatherStealth(true)
-        else
-            setGatherStealth(false)
-        end
-
         if target.prompt and target.prompt.Parent and target.prompt.Enabled then
+            if checkAndBlacklistHoneypot(target.inst, target.prompt) then
+                QS.gatherStatus = "Aborted honeypot trap"
+                task.wait(0.1)
+                return
+            end
             local pp = target.prompt
             if target.isHold then
                 local startHp = tonumber(target.inst:GetAttribute("Health")) or 20
@@ -2668,10 +2775,6 @@ do (function()
                     local hrp = getHRP()
                     local curPos = getPromptWorldPos(pp, target.inst) or target.pos
                     if hrp then
-                        if S.gather.stealthUnder and not ClientCtx.isGroundedMovement() then
-                            hrp.AssemblyLinearVelocity = Vector3.zero
-                            hrp.AssemblyAngularVelocity = Vector3.zero
-                        end
                         if (hrp.Position - curPos).Magnitude > (maxAct - 0.6)
                             or (treeOutside and not isTreeGatherPositionClear(target,hrp.Position)) then
                             local recoveryCF = computeGatherStandCF(target)
@@ -2700,13 +2803,6 @@ do (function()
                     pcall(function() pp:InputHoldBegin() end)
                     local t0 = os.clock()
                     while isAliveEpoch() and S.gather.enabled and not isGuardPaused() and target.inst.Parent and pp.Parent and pp.Enabled and (os.clock() - t0) < (holdDur + 0.4) do
-                        if S.gather.stealthUnder and not (ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement()) then
-                            local hrp = getHRP()
-                            if hrp then
-                                hrp.AssemblyLinearVelocity = Vector3.zero
-                                hrp.AssemblyAngularVelocity = Vector3.zero
-                            end
-                        end
                         task.wait(0.1)
                     end
                     pcall(function() pp:InputHoldEnd() end)
@@ -2722,7 +2818,6 @@ do (function()
                         QS.nodesGathered = QS.nodesGathered + 1
                         local herbId = tostring(target.inst:GetAttribute("HerbId") or ""):lower()
                         if target.kind == "Herb" and (herbId == "honeycomb" or target.inst.Name:lower():find("honeycomb", 1, true)) then
-                            setGatherStealth(false)
                             clearHiveBeesIfAny(0.9)
                         end
                     end
@@ -2742,7 +2837,6 @@ do (function()
             gatherBlacklist[target.inst] = os.clock() + 15
         end
 
-        setGatherStealth(false)
         task.wait(0.12)
     end)
 
@@ -2762,17 +2856,21 @@ do (function()
             if not isAliveEpoch() then break end
             local readyAt = tonumber(ch:GetAttribute("ChestReadyAt")) or 0
             local pp = findPromptIn(ch)
-            if readyAt <= srvNow and pp and pp.Enabled then
+            if readyAt <= srvNow and pp and pp.Enabled and not checkAndBlacklistHoneypot(ch, pp) then
                 local pos = getPromptWorldPos(pp, ch)
                 if pos then
-                    local gy = findGroundY(pos.X, pos.Z, pos.Y + 8)
-                    if math.abs(gy - pos.Y) > 8 then gy = pos.Y + 0.5 end
-                    moveToCFrame(CFrame.new(pos.X, gy, pos.Z + 2), false)
-                    task.wait(0.1)
-                    triggerPrompt(pp, math.min((pp.HoldDuration or 0.5) + 0.15, 1.5))
-                    count = count + 1
-                    QS.chestsLooted = QS.chestsLooted + 1
-                    task.wait(0.12)
+                    local standCF = computeGatherStandCF({ inst = ch, kind = "CoinChest", pos = pos, prompt = pp })
+                    local okMove = standCF and moveToCFrame(standCF, false) or false
+                    local hrpNow = getHRP()
+                    local livePos = getPromptWorldPos(pp, ch) or pos
+                    local maxAct = tonumber(pp.MaxActivationDistance) or 8
+                    if okMove and hrpNow and (hrpNow.Position - livePos).Magnitude <= (maxAct - 0.5) then
+                        task.wait(0.1)
+                        triggerPrompt(pp, math.min((pp.HoldDuration or 0.5) + 0.15, 1.5))
+                        count = count + 1
+                        QS.chestsLooted = QS.chestsLooted + 1
+                        task.wait(0.12)
+                    end
                 end
             end
         end

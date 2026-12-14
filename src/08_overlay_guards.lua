@@ -2075,6 +2075,7 @@ do (function()
         end
 
         -- 3. Coin Chests
+        local isHoneypotFn = ClientCtx.isHoneypotNode
         if S.esp.chests then
             local decor = Workspace:FindFirstChild("EldforgeAddonsDecor")
             local chests = decor and decor:FindFirstChild("GoblinCoinChests")
@@ -2082,10 +2083,11 @@ do (function()
                 for _, ch in ipairs(chests:GetChildren()) do
                     local pos = getModelPos(ch)
                     if pos then
+                        local isTrap = type(isHoneypotFn) == "function" and isHoneypotFn(ch) == true
                         local readyAt = tonumber(ch:GetAttribute("ChestReadyAt")) or 0
                         local rem = readyAt - srvNow
-                        local txt = (rem <= 0) and "Coin Chest [READY]" or ("Coin Chest (" .. math.ceil(rem) .. "s)")
-                        local col = (rem <= 0) and Color3.fromRGB(74, 222, 128) or Color3.fromRGB(161, 161, 170)
+                        local txt = isTrap and "Coin Chest [TRAP]" or ((rem <= 0) and "Coin Chest [READY]" or ("Coin Chest (" .. math.ceil(rem) .. "s)"))
+                        local col = isTrap and Color3.fromRGB(239, 68, 68) or ((rem <= 0) and Color3.fromRGB(74, 222, 128) or Color3.fromRGB(161, 161, 170))
                         drawEntitySlot(ch, pos, txt, col, nil, nil, (pos - refPos).Magnitude, frameNow)
                     end
                 end
@@ -2099,7 +2101,10 @@ do (function()
                 for _, h in ipairs(hf:GetChildren()) do
                     local pos = getModelPos(h)
                     if pos then
-                        drawEntitySlot(h, pos, h.Name, Color3.fromRGB(52, 211, 153), nil, nil, (pos - refPos).Magnitude, frameNow)
+                        local isTrap = type(isHoneypotFn) == "function" and isHoneypotFn(h) == true
+                        local lbl = isTrap and (h.Name .. " [TRAP]") or h.Name
+                        local col = isTrap and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(52, 211, 153)
+                        drawEntitySlot(h, pos, lbl, col, nil, nil, (pos - refPos).Magnitude, frameNow)
                     end
                 end
             end
@@ -2112,7 +2117,10 @@ do (function()
                     if (not hp or hp > 0) then
                         local pos = getModelPos(o)
                         if pos then
-                            drawEntitySlot(o, pos, o.Name, Color3.fromRGB(167, 139, 250), nil, nil, (pos - refPos).Magnitude, frameNow)
+                            local isTrap = type(isHoneypotFn) == "function" and isHoneypotFn(o) == true
+                            local lbl = isTrap and (o.Name .. " [TRAP]") or o.Name
+                            local col = isTrap and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(167, 139, 250)
+                            drawEntitySlot(o, pos, lbl, col, nil, nil, (pos - refPos).Magnitude, frameNow)
                         end
                     end
                 end
@@ -2124,7 +2132,10 @@ do (function()
                     if (not hp or hp > 0) then
                         local pos = getModelPos(t)
                         if pos then
-                            drawEntitySlot(t, pos, t.Name, Color3.fromRGB(163, 230, 53), nil, nil, (pos - refPos).Magnitude, frameNow)
+                            local isTrap = type(isHoneypotFn) == "function" and isHoneypotFn(t) == true
+                            local lbl = isTrap and (t.Name .. " [TRAP]") or t.Name
+                            local col = isTrap and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(163, 230, 53)
+                            drawEntitySlot(t, pos, lbl, col, nil, nil, (pos - refPos).Magnitude, frameNow)
                         end
                     end
                 end
