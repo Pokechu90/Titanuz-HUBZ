@@ -601,9 +601,12 @@ local S = {
         staffDetect    = true,
         staffAction    = "Notify",      -- Notify | Sky Hide | Server Hop
         acAlertGuard   = true,
-        webhookEnabled = false,
-        webhookUrl     = "",
-        webhookEvents  = { Staff = true, Boss = true, Death = true, Drop = false },
+        webhookEnabled    = false,
+        webhookUrl        = "",
+        webhookEvents     = { Staff = true, Boss = true, Death = true, Drop = true },
+        webhookDropRarity = "Epic",     -- Rare | Epic | Legendary
+        webhookPing       = "None",     -- None | @everyone | @here | Custom
+        webhookPingCustom = "",
     },
     esp = {
         enabled        = false,

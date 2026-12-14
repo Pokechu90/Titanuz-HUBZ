@@ -1284,17 +1284,43 @@ do
 
         local tgHook = gbRight:AddToggle("WebhookEnabled", {
             Text = "Discord Webhook", Default = S.guard.webhookEnabled,
-            Tooltip = "Send Staff, Boss, Death, and Rare Drop alerts to Discord",
+            Tooltip = "Send clean Discord embeds for Epic/Legendary drops, bosses, staff, and deaths",
             Callback = function(v) S.guard.webhookEnabled = v end,
         })
         local depHook = gbRight:AddDependencyBox()
         depHook:SetupDependencies({ { tgHook, true } })
         depHook:AddInput("WebhookUrl", { Text = "URL", Default = S.guard.webhookUrl, Placeholder = "https://discord.com/api/webhooks/...", Finished = true, Callback = function(v) S.guard.webhookUrl = v end })
         bindMulti(depHook, "WebhookEvents", "Events", S.guard, "webhookEvents", { "Staff", "Boss", "Death", "Drop" }, "Alerts sent to Discord")
+        depHook:AddDropdown("WebhookDropRarity", {
+            Text = "Min Drop Rarity", Default = S.guard.webhookDropRarity or "Epic",
+            Values = { "Rare", "Epic", "Legendary" },
+            Tooltip = "Minimum item rarity for inventory drop alerts (Limited items match Legendary)",
+            Callback = function(v) S.guard.webhookDropRarity = v or "Epic" end,
+        })
+        local ddHookPing = depHook:AddDropdown("WebhookPing", {
+            Text = "Mention Ping", Default = S.guard.webhookPing or "None",
+            Values = { "None", "@everyone", "@here", "Custom" },
+            Tooltip = "Ping role/everyone on qualifying drop alerts",
+            Callback = function(v) S.guard.webhookPing = v or "None" end,
+        })
+        local depHookCustom = depHook:AddDependencyBox()
+        depHookCustom:SetupDependencies({ { ddHookPing, "Custom" } })
+        depHookCustom:AddInput("WebhookPingCustom", {
+            Text = "Custom Mention", Default = S.guard.webhookPingCustom or "",
+            Placeholder = "<@123456789012345678>", Finished = true,
+            Callback = function(v) S.guard.webhookPingCustom = v or "" end,
+        })
         depHook:AddButton({ Text = "Test Webhook", Func = function()
             local prev = S.guard.webhookEnabled
             S.guard.webhookEnabled = true
-            local ok = ClientCtx.sendWebhook("Fluffy · Test", "Eldforge webhook connection verified!", 65380)
+            local ok = ClientCtx.sendWebhook("Webhook Connected", nil, 0xF5B942, {
+                fields = {
+                    { name = "Min Rarity", value = tostring(S.guard.webhookDropRarity or "Epic"), inline = true },
+                    { name = "Ping",       value = tostring(S.guard.webhookPing or "None"),       inline = true },
+                    { name = "Status",     value = "Ready",                                       inline = true },
+                },
+                ping = true,
+            })
             S.guard.webhookEnabled = prev
             notify("Webhook", ok and "Test embed sent." or "Failed — check your webhook URL.", 3)
         end })

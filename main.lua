@@ -601,9 +601,12 @@ local S = {
         staffDetect    = true,
         staffAction    = "Notify",      -- Notify | Sky Hide | Server Hop
         acAlertGuard   = true,
-        webhookEnabled = false,
-        webhookUrl     = "",
-        webhookEvents  = { Staff = true, Boss = true, Death = true, Drop = false },
+        webhookEnabled    = false,
+        webhookUrl        = "",
+        webhookEvents     = { Staff = true, Boss = true, Death = true, Drop = true },
+        webhookDropRarity = "Epic",     -- Rare | Epic | Legendary
+        webhookPing       = "None",     -- None | @everyone | @here | Custom
+        webhookPingCustom = "",
     },
     esp = {
         enabled        = false,
@@ -20004,27 +20007,65 @@ do
     local cancelMove     = ClientCtx.cancelMove
 
     -- ========================================================================
-    -- 1. DISCORD WEBHOOK HELPER
+    -- 1. DISCORD WEBHOOK HELPER & INVENTORY DROP WATCHER
     -- ========================================================================
     local httpRequest = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
-    function ClientCtx.sendWebhook(title, desc, colorDec)
+
+    local function resolveWebhookMention(allowPing)
+        if not allowPing then return nil, nil end
+        local mode = tostring((S.guard and S.guard.webhookPing) or "None")
+        if mode == "@everyone" then
+            return "@everyone", { parse = { "everyone" } }
+        elseif mode == "@here" then
+            return "@here", { parse = { "everyone" } }
+        elseif mode == "Custom" then
+            local custom = tostring((S.guard and S.guard.webhookPingCustom) or ""):gsub("^%s+", ""):gsub("%s+$", "")
+            if custom ~= "" then
+                return custom, { parse = { "users", "roles" } }
+            end
+        end
+        return nil, nil
+    end
+
+    function ClientCtx.sendWebhook(title, desc, colorDec, opts)
         if not S.guard.webhookEnabled then return false end
-        local url = tostring(S.guard.webhookUrl or "")
+        local url = tostring(S.guard.webhookUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
         if url == "" or not url:find("^https://discord") then return false end
         if type(httpRequest) ~= "function" then return false end
 
-        local payload = HttpService:JSONEncode({
-            username = "Fluffy · Eldforge",
-            embeds = {
-                {
-                    title       = tostring(title or "Event"),
-                    description = tostring(desc or ""),
-                    color       = tonumber(colorDec) or 10742325,
-                    footer      = { text = ("Player: %s | Place: %s"):format(S.ui.hideName and "Hidden" or LocalPlayer.Name, tostring(game.PlaceId)) },
-                    timestamp   = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-                }
-            }
-        })
+        opts = (type(opts) == "table") and opts or {}
+        local embed = {
+            author = { name = "Fluffy · Eldforge" },
+            title  = tostring(title or "Notification"),
+            color  = tonumber(colorDec) or 0x7C83FD,
+            footer = {
+                text = ("%s · Place %s"):format(
+                    S.ui.hideName and "Hidden" or LocalPlayer.Name,
+                    tostring(game.PlaceId)
+                ),
+            },
+            timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+        }
+        if type(desc) == "string" and desc ~= "" then
+            embed.description = desc
+        end
+        if type(opts.fields) == "table" and #opts.fields > 0 then
+            embed.fields = opts.fields
+        end
+
+        local bodyTbl = {
+            username = "Fluffy",
+            embeds   = { embed },
+        }
+        local contentStr, allowedMentions = resolveWebhookMention(opts.ping == true)
+        if contentStr then
+            bodyTbl.content = contentStr
+            if allowedMentions then bodyTbl.allowed_mentions = allowedMentions end
+        end
+
+        local okEnc, payload = pcall(HttpService.JSONEncode, HttpService, bodyTbl)
+        if not okEnc or type(payload) ~= "string" then return false end
+
         local th = task.spawn(function()
             if not isAliveEpoch() then return end
             pcall(httpRequest, {
@@ -20036,6 +20077,204 @@ do
         end)
         if type(ClientCtx.regTask) == "function" then ClientCtx.regTask(th) end
         return true
+    end
+
+    -- Rarity-aware inventory drop watcher (WeaponStats, RingData, RuneData, CraftMaterials, XmasData)
+    do
+        local RARITY_RANK = {
+            Common    = 1,
+            Uncommon  = 2,
+            Rare      = 3,
+            Epic      = 4,
+            Legendary = 5,
+            Limited   = 5,
+        }
+        local RARITY_COLOR = {
+            Rare      = 0x4DA3FF,
+            Epic      = 0x9B6BFF,
+            Legendary = 0xF5B942,
+            Limited   = 0x5CE1E6,
+        }
+        local IGNORE_DROP_UIDS = {
+            xmas_candy = true,
+            copper = true,
+            silver = true,
+            gold = true,
+        }
+
+        local metaCache = nil
+        local function getItemMeta(uid)
+            if type(uid) ~= "string" or uid == "" then return nil end
+            if not metaCache then
+                metaCache = {}
+                local rojo = ReplicatedStorage and ReplicatedStorage:FindFirstChild("RojoShared")
+                if rojo then
+                    local function tryReq(modName)
+                        local m = rojo:FindFirstChild(modName)
+                        if not m or not m:IsA("ModuleScript") then return nil end
+                        local ok, res = pcall(require, m)
+                        return (ok and type(res) == "table") and res or nil
+                    end
+                    local ws = tryReq("WeaponStats")
+                    if ws and type(ws.Defs) == "table" then
+                        for id, def in pairs(ws.Defs) do
+                            if type(def) == "table" then
+                                metaCache[tostring(id)] = {
+                                    name     = tostring(def.Name or id),
+                                    rarity   = tostring(def.Rarity or "Common"),
+                                    category = "Weapon",
+                                }
+                            end
+                        end
+                    end
+                    local rd = tryReq("RingData")
+                    if rd and type(rd.Rings) == "table" then
+                        for id, def in pairs(rd.Rings) do
+                            if type(def) == "table" then
+                                metaCache[tostring(id)] = {
+                                    name     = tostring(def.Name or id),
+                                    rarity   = tostring(def.Rarity or "Rare"),
+                                    category = "Ring",
+                                }
+                            end
+                        end
+                    end
+                    local rnd = tryReq("RuneData")
+                    local runeMap = rnd and (rnd.Runes or rnd.Defs or rnd.ById or rnd)
+                    if type(runeMap) == "table" then
+                        for id, def in pairs(runeMap) do
+                            if type(def) == "table" and def.Name and def.Rarity then
+                                metaCache[tostring(id)] = {
+                                    name     = tostring(def.Name),
+                                    rarity   = tostring(def.Rarity),
+                                    category = "Rune",
+                                }
+                            end
+                        end
+                    end
+                    local cm = tryReq("CraftMaterials")
+                    local matMap = cm and (cm.Materials or cm.Items or cm)
+                    if type(matMap) == "table" then
+                        for id, def in pairs(matMap) do
+                            if type(def) == "table" and def.Name and def.Rarity then
+                                metaCache[tostring(id)] = {
+                                    name     = tostring(def.Name),
+                                    rarity   = tostring(def.Rarity),
+                                    category = "Material",
+                                }
+                            end
+                        end
+                    end
+                    local xd = tryReq("XmasData")
+                    if xd and type(xd.WEAPONS) == "table" then
+                        for _, w in ipairs(xd.WEAPONS) do
+                            if type(w) == "table" and w.uid then
+                                metaCache[tostring(w.uid)] = {
+                                    name     = tostring(w.name or w.uid),
+                                    rarity   = "Limited",
+                                    category = "Weapon",
+                                }
+                            end
+                        end
+                    end
+                end
+                metaCache["xmas_rift_key"] = metaCache["xmas_rift_key"] or {
+                    name = "Snow Rift Key", rarity = "Epic", category = "Event",
+                }
+            end
+            return metaCache[uid]
+        end
+
+        local function readItemUidAndQty(item)
+            if not item then return nil, 1 end
+            local uidVal = item:FindFirstChild("uid") or item:FindFirstChild("UID") or item:FindFirstChild("ItemId")
+            local uid = (uidVal and uidVal:IsA("ValueBase") and tostring(uidVal.Value))
+                or (item.GetAttribute and tostring(item:GetAttribute("UID") or item:GetAttribute("ItemId") or ""))
+                or item.Name
+            local qtyVal = item:FindFirstChild("amount") or item:FindFirstChild("Amount") or item:FindFirstChild("quantity")
+            local qty = (qtyVal and qtyVal:IsA("ValueBase") and tonumber(qtyVal.Value))
+                or (item.GetAttribute and tonumber(item:GetAttribute("Amount")))
+                or 1
+            return uid, qty
+        end
+
+        local function dispatchDropWebhook(uid, delta)
+            if not isAliveEpoch() then return end
+            if not (S.guard and S.guard.webhookEnabled and S.guard.webhookEvents and S.guard.webhookEvents.Drop) then return end
+            if not uid or uid == "" or IGNORE_DROP_UIDS[uid] then return end
+            local meta = getItemMeta(uid)
+            if not meta then return end
+            local rank = RARITY_RANK[meta.rarity] or 0
+            local minRank = RARITY_RANK[tostring(S.guard.webhookDropRarity or "Epic")] or 4
+            if rank < minRank then return end
+
+            local zone = tostring(LocalPlayer:GetAttribute("CurrentZone") or "Overworld")
+            local hrp = getHRP()
+            if hrp and hrp.Position.Z > 15000 then zone = "Snow Rift" end
+
+            local fields = {
+                { name = "Rarity",   value = meta.rarity,   inline = true },
+                { name = "Type",     value = meta.category, inline = true },
+                { name = "Zone",     value = zone,          inline = true },
+            }
+            if delta and delta > 1 then
+                table.insert(fields, { name = "Amount", value = "+" .. tostring(delta), inline = true })
+            end
+            ClientCtx.sendWebhook(
+                meta.name,
+                nil,
+                RARITY_COLOR[meta.rarity] or 0x9B6BFF,
+                { fields = fields, ping = true }
+            )
+        end
+
+        local watchedInv = nil
+        local seenItems = setmetatable({}, { __mode = "k" })
+        local function watchStackItem(item)
+            if seenItems[item] then return end
+            seenItems[item] = true
+            local uid, prevQty = readItemUidAndQty(item)
+            local qtyVal = item:FindFirstChild("amount") or item:FindFirstChild("Amount") or item:FindFirstChild("quantity")
+            if qtyVal and qtyVal:IsA("ValueBase") then
+                regConn(qtyVal.Changed:Connect(function(newVal)
+                    local n = tonumber(newVal) or 0
+                    local diff = n - (prevQty or 0)
+                    prevQty = n
+                    if diff > 0 then
+                        dispatchDropWebhook(uid, diff)
+                    end
+                end))
+            end
+        end
+
+        local function bindInventoryWatcher()
+            local gd = ReplicatedStorage and ReplicatedStorage:FindFirstChild("GameData")
+            local pds = gd and gd:FindFirstChild("PlayerData")
+            local pd = pds and pds:FindFirstChild(tostring(LocalPlayer.UserId))
+            local inv = pd and pd:FindFirstChild("Inventory")
+            if not inv or inv == watchedInv then return end
+            watchedInv = inv
+            for _, existing in ipairs(inv:GetChildren()) do
+                watchStackItem(existing)
+            end
+            regConn(inv.ChildAdded:Connect(function(child)
+                task.delay(0.2, function()
+                    if not isAliveEpoch() or not child or not child.Parent then return end
+                    local uid, qty = readItemUidAndQty(child)
+                    watchStackItem(child)
+                    dispatchDropWebhook(uid, qty)
+                end)
+            end))
+        end
+
+        task.spawn(function()
+            for _ = 1, 20 do
+                if not isAliveEpoch() then return end
+                bindInventoryWatcher()
+                if watchedInv then return end
+                task.wait(1.0)
+            end
+        end)
     end
 
     -- ========================================================================
@@ -20535,7 +20774,14 @@ end
                     if not isAliveEpoch() or not S.esp.bossNotifier then return end
                     notify("World Drop", ("%s dropped: %s."):format(dropFolderName == "RelicSpawns" and "Relic" or "Raid Satchel", ch.Name), 4)
                     if S.guard.webhookEvents.Drop then
-                        ClientCtx.sendWebhook("Rare Drop Spawned", ("%s: %s"):format(dropFolderName, ch.Name), 5763719)
+                        local kindLbl = (dropFolderName == "RelicSpawns") and "Relic" or "Raid Satchel"
+                        ClientCtx.sendWebhook(ch.Name, nil, 0x5CE1E6, {
+                            fields = {
+                                { name = "Rarity", value = "World Drop", inline = true },
+                                { name = "Type",   value = kindLbl,      inline = true },
+                            },
+                            ping = true,
+                        })
                     end
                 end))
             end
@@ -22337,17 +22583,43 @@ do
 
         local tgHook = gbRight:AddToggle("WebhookEnabled", {
             Text = "Discord Webhook", Default = S.guard.webhookEnabled,
-            Tooltip = "Send Staff, Boss, Death, and Rare Drop alerts to Discord",
+            Tooltip = "Send clean Discord embeds for Epic/Legendary drops, bosses, staff, and deaths",
             Callback = function(v) S.guard.webhookEnabled = v end,
         })
         local depHook = gbRight:AddDependencyBox()
         depHook:SetupDependencies({ { tgHook, true } })
         depHook:AddInput("WebhookUrl", { Text = "URL", Default = S.guard.webhookUrl, Placeholder = "https://discord.com/api/webhooks/...", Finished = true, Callback = function(v) S.guard.webhookUrl = v end })
         bindMulti(depHook, "WebhookEvents", "Events", S.guard, "webhookEvents", { "Staff", "Boss", "Death", "Drop" }, "Alerts sent to Discord")
+        depHook:AddDropdown("WebhookDropRarity", {
+            Text = "Min Drop Rarity", Default = S.guard.webhookDropRarity or "Epic",
+            Values = { "Rare", "Epic", "Legendary" },
+            Tooltip = "Minimum item rarity for inventory drop alerts (Limited items match Legendary)",
+            Callback = function(v) S.guard.webhookDropRarity = v or "Epic" end,
+        })
+        local ddHookPing = depHook:AddDropdown("WebhookPing", {
+            Text = "Mention Ping", Default = S.guard.webhookPing or "None",
+            Values = { "None", "@everyone", "@here", "Custom" },
+            Tooltip = "Ping role/everyone on qualifying drop alerts",
+            Callback = function(v) S.guard.webhookPing = v or "None" end,
+        })
+        local depHookCustom = depHook:AddDependencyBox()
+        depHookCustom:SetupDependencies({ { ddHookPing, "Custom" } })
+        depHookCustom:AddInput("WebhookPingCustom", {
+            Text = "Custom Mention", Default = S.guard.webhookPingCustom or "",
+            Placeholder = "<@123456789012345678>", Finished = true,
+            Callback = function(v) S.guard.webhookPingCustom = v or "" end,
+        })
         depHook:AddButton({ Text = "Test Webhook", Func = function()
             local prev = S.guard.webhookEnabled
             S.guard.webhookEnabled = true
-            local ok = ClientCtx.sendWebhook("Fluffy · Test", "Eldforge webhook connection verified!", 65380)
+            local ok = ClientCtx.sendWebhook("Webhook Connected", nil, 0xF5B942, {
+                fields = {
+                    { name = "Min Rarity", value = tostring(S.guard.webhookDropRarity or "Epic"), inline = true },
+                    { name = "Ping",       value = tostring(S.guard.webhookPing or "None"),       inline = true },
+                    { name = "Status",     value = "Ready",                                       inline = true },
+                },
+                ping = true,
+            })
             S.guard.webhookEnabled = prev
             notify("Webhook", ok and "Test embed sent." or "Failed — check your webhook URL.", 3)
         end })
