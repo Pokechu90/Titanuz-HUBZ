@@ -413,6 +413,7 @@ local S = {
         instaKillVis   = false,
         bossRoute      = false,
         bossTargets    = {},
+        prioritizeXmasMobs = false,
         autoSpiderUnleash = true,
     },
     parry = {
@@ -2130,6 +2131,30 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
         end
     end
 
+    -- Deep underground cave safety (e.g. Bonegrave Crypt at Y = -175):
+    -- Never fly a diagonal chord across Y < -92 outside the cave footprint (triggers Void rescue k1112t).
+    -- Rise vertically inside the cave first when leaving, and fly at surface altitude first when entering.
+    if not _viaCaveEntry then
+        local sp = hrp.Position
+        local tp = targetCF.Position
+        local flatDist = Vector3.new(tp.X - sp.X, 0, tp.Z - sp.Z).Magnitude
+        if flatDist > 90 then
+            if sp.Y < -90 and not isInMossrootGrottoPos(sp) and tp.Y > -88 then
+                local riseY = math.max(tp.Y, -55)
+                local okRise = moveToCFrame(CFrame.new(sp.X, riseY, sp.Z), false, stillWanted, true)
+                if not okRise or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                return moveToCFrame(targetCF, false, stillWanted, true)
+            elseif tp.Y < -90 and not wantsMossrootGrottoPos(tp) and sp.Y > -88 then
+                local approachY = math.max(sp.Y, -55)
+                local okOver = moveToCFrame(CFrame.new(tp.X, approachY, tp.Z), false, stillWanted, true)
+                if not okOver or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                return moveToCFrame(targetCF, false, stillWanted, true)
+            end
+        end
+    end
+
     -- If a cave destination's Y was raycast onto the mountain roof above the cave ceiling, clamp Y into the cave.
     if not _viaCaveEntry then
         local tp = targetCF.Position
@@ -2595,6 +2620,22 @@ ClientCtx.HoneypotLog    = {}
 ClientCtx.getMobHP       = getMobHP
 ClientCtx.isMobAlive     = isMobAlive
 ClientCtx.isBossModel    = isBossModel
+ClientCtx.CeilingPerchSkipUntil = setmetatable({}, { __mode = "k" })
+do
+    local CEILING_AMBUSH_STATES = { Perch = true, Crawl = true, Warn = true }
+    ClientCtx.isCeilingAmbushMob = function(mob)
+        if not mob or type(mob.GetAttribute) ~= "function" then return false end
+        local st = mob:GetAttribute("AmbushState")
+        return type(st) == "string" and CEILING_AMBUSH_STATES[st] == true
+    end
+    ClientCtx.isFestiveXmasMob = function(mob)
+        if not mob or not mob.Parent then return false end
+        if type(mob.GetAttribute) == "function" and mob:GetAttribute("XmasDressedK0512k") ~= nil then
+            return true
+        end
+        return type(mob.FindFirstChild) == "function" and mob:FindFirstChild("XmasCosmeticK0512k") ~= nil
+    end
+end
 ClientCtx.getMobDisplayName = getMobDisplayName
 ClientCtx.matchesMobType    = matchesMobType
 ClientCtx.getAllMobs      = getAllMobs
@@ -3030,6 +3071,13 @@ do (function()
         local wantedZone = (mode == "Selected Zone") and tostring(S.farm.selectedZone or ""):lower() or nil
 
         local bestMob, bestScore = nil, math.huge
+        local bestFestive, bestFestiveScore = nil, math.huge
+        local bestPerch, bestPerchScore = nil, math.huge
+        local nowPick = os.clock()
+        local isPerchedFn = ClientCtx.isCeilingAmbushMob
+        local perchSkip = ClientCtx.CeilingPerchSkipUntil
+        local isFestiveFn = ClientCtx.isFestiveXmasMob
+        local wantFestivePrio = (mode == "Festive Mobs (Xmas)") or (S.farm.prioritizeXmasMobs == true)
         for _, mob in ipairs(getAllMobs(maxRange)) do
             local allowed = true
             if mode == "Bosses Only" then
@@ -3050,23 +3098,46 @@ do (function()
             end
 
             if allowed then
-                -- Keep a still-eligible target; ownership changes and local HP-zero
-                -- attempts must not cause the farm to bounce between live mobs.
-                if mob == CombatState.currentTarget then return mob end
-                local mPos = getModelPos(mob)
-                if mPos then
-                    local dist = (mPos - myPos).Magnitude
+                local perched = (type(isPerchedFn) == "function") and isPerchedFn(mob) or false
+                if perched and type(perchSkip) == "table" and (perchSkip[mob] or 0) > nowPick then
+                    -- Temporarily skip stubborn ceiling spider that refused to drop
+                else
+                    local festive = wantFestivePrio and (type(isFestiveFn) == "function") and isFestiveFn(mob) or false
                     local hp, maxHp = getMobHP(mob)
-                    local hpBonus = (maxHp > 0) and ((hp / maxHp) * 15) or 0
-                    local score = dist + hpBonus
-                    if score < bestScore then
-                        bestScore = score
-                        bestMob = mob
+                    -- Keep a still-eligible grounded target; never stay stuck on a ceiling-perched spider
+                    -- if a grounded matching target is available, and when prioritizing Xmas mobs allow
+                    -- switching to a newly-spawned festive mob if current regular target is still undamaged.
+                    if mob == CombatState.currentTarget and not perched then
+                        if (not wantFestivePrio) or festive or (maxHp > 0 and hp < maxHp) then
+                            return mob
+                        end
+                    end
+                    local mPos = getModelPos(mob)
+                    if mPos then
+                        local dist = (mPos - myPos).Magnitude
+                        local hpBonus = (maxHp > 0) and ((hp / maxHp) * 15) or 0
+                        local score = dist + hpBonus
+                        if perched then
+                            if score < bestPerchScore then
+                                bestPerchScore = score
+                                bestPerch = mob
+                            end
+                        elseif festive then
+                            if score < bestFestiveScore then
+                                bestFestiveScore = score
+                                bestFestive = mob
+                            end
+                        else
+                            if score < bestScore then
+                                bestScore = score
+                                bestMob = mob
+                            end
+                        end
                     end
                 end
             end
         end
-        return bestMob
+        return bestFestive or bestMob or bestPerch
     end
 
     -- Farm position geometry: keep the character upright at every offset.
@@ -3144,7 +3215,7 @@ do (function()
         if not rp then return nil end
         local upLimit = tonumber(maxUp) or 7
         local downLimit = tonumber(maxDown) or 140
-        for _, lift in ipairs({ 4.5, 11.0 }) do
+        for _, lift in ipairs({ 1.5, 4.5, 11.0 }) do
             local originY = refY + lift
             local gHit = Workspace:Raycast(Vector3.new(x, originY, z), Vector3.new(0, -(downLimit + lift), 0), rp)
             if gHit and gHit.Instance and gHit.Instance.CanCollide
@@ -3161,9 +3232,9 @@ do (function()
 
     -- Pure floor-locked underground Y solver for combat Below mode:
     -- Never lets character surface or float when the mob jumps/leaps/flies, while smoothly
-    -- tracking real terrain elevation when the mob walks across hills or downward slopes.
+    -- tracking real terrain elevation and multi-level cave ramps without getting trapped below.
     local BELOW_MIN_HEAD_DEPTH = 3.8  -- HRP Y <= surfaceY - 3.8 keeps R6 head top (HRP+2.5) >= 1.3 st underground
-    local BELOW_UPHILL_MAX_RATE = 24  -- bounded upward slope tracking rate (st/s)
+    local BELOW_UPHILL_MAX_RATE = 28  -- bounded upward slope/ramp tracking rate (st/s)
     local function computeBelowUndergroundY(anchorSurfaceY, liveSurfaceY, mobY, dist, dt)
         local d = math.clamp(tonumber(dist) or 7, 2, 45)
         local stepDt = math.clamp(tonumber(dt) or 0.016, 0, 0.25)
@@ -3175,8 +3246,8 @@ do (function()
             elseif liveSurfaceY <= surfaceY then
                 -- Downhill slope: drop immediately so character never pokes above declining ground
                 surfaceY = liveSurfaceY
-            elseif liveSurfaceY <= (surfaceY + 8.0) and (mobY == nil or liveSurfaceY <= mobY + 1.5) then
-                -- Uphill slope: rise smoothly with bounded rate; reject roofs/ceilings above the mob
+            elseif mobY == nil or liveSurfaceY <= mobY + 1.5 then
+                -- Uphill slope or multi-level cave ramp underneath the mob: rise smoothly; reject ceilings above mob
                 local maxStep = math.max(0.5, BELOW_UPHILL_MAX_RATE * stepDt)
                 surfaceY = math.min(liveSurfaceY, surfaceY + maxStep)
             end
@@ -3191,7 +3262,7 @@ do (function()
         -- hardCeilingY guarantees the character stays strictly underground on every frame.
         local desiredY = (surfaceY + 3.0) - d
         local hardCeilingY = surfaceY - BELOW_MIN_HEAD_DEPTH
-        if liveSurfaceY ~= nil and liveSurfaceY <= surfaceY + 8.0 then
+        if liveSurfaceY ~= nil and (mobY == nil or liveSurfaceY <= mobY + 1.5) then
             hardCeilingY = math.min(hardCeilingY, liveSurfaceY - BELOW_MIN_HEAD_DEPTH)
         end
         local targetY = math.min(desiredY, hardCeilingY)
@@ -3214,13 +3285,17 @@ do (function()
     local function hasRangedLOS(fromPos, targetPos, mob)
         local rp = getFarmRayParams(mob)
         if not rp then return true end
-        local eyeFrom = Vector3.new(fromPos.X, fromPos.Y + 1.6, fromPos.Z)
-        local eyeTo = Vector3.new(targetPos.X, targetPos.Y + 1.6, targetPos.Z)
-        local delta = eyeTo - eyeFrom
-        if delta.Magnitude < 1.5 then return true end
-        local hit = Workspace:Raycast(eyeFrom, delta, rp)
-        if not hit then return true end
-        return (hit.Position - eyeTo).Magnitude <= 2.2
+        local function clearAt(yFromOff, yToOff)
+            local eyeFrom = Vector3.new(fromPos.X, fromPos.Y + yFromOff, fromPos.Z)
+            local eyeTo = Vector3.new(targetPos.X, targetPos.Y + yToOff, targetPos.Z)
+            local delta = eyeTo - eyeFrom
+            if delta.Magnitude < 1.5 then return true end
+            local hit = Workspace:Raycast(eyeFrom, delta, rp)
+            if not hit then return true end
+            return (hit.Position - eyeTo).Magnitude <= 2.4
+        end
+        -- Check standard eye height first, then upper bow/cast height so low hill lips never block ranged shots.
+        return clearAt(1.6, 1.6) or clearAt(3.0, 2.8)
     end
     local _smoothLookTarget, _smoothFlatLook, _smoothLookAt = nil, nil, 0
     local _belowAnchor = { mob = nil, surfaceY = nil, lastAt = 0 }
@@ -3372,35 +3447,55 @@ do (function()
                 standPos = bestPos
             end
         elseif posMode == "Below" then
-            -- Floor-locked underground positioning: locks under the real ground surface on attach
-            -- so jumping/flying bosses never lift us into mid-air, while following terrain slopes.
-            local tx = mPos.X - flatLook.X * 1.6
-            local tz = mPos.Z - flatLook.Z * 1.6
-            local anchorY, liveSurf, dtBelow
-            if _belowAnchor.mob ~= mob then
-                local initSurf = resolveGroundSurfaceY(tx, tz, mPos.Y, farmRp, 6, 140)
-                    or resolveGroundSurfaceY(mPos.X, mPos.Z, mPos.Y, farmRp, 6, 140)
-                if not initSurf then
+            -- If a cave ambush spider is still perched upside-down on the ceiling (AmbushState = Perch/Crawl/Warn),
+            -- stand on the real cave floor underneath it (never mid-air) so SpiderAmbush "Spot" has clear LOS to drop it.
+            local perchedCeiling = type(ClientCtx.isCeilingAmbushMob) == "function" and ClientCtx.isCeilingAmbushMob(mob)
+            if perchedCeiling then
+                _belowAnchor.mob = nil; _belowAnchor.surfaceY = nil
+                local floorY = resolveGroundSurfaceY(mPos.X, mPos.Z, mPos.Y, farmRp, 2, 140)
+                if floorY then
+                    standPos = Vector3.new(mPos.X, floorY + 3.0, mPos.Z)
+                else
+                    local myHrp = getHRP()
+                    standPos = Vector3.new(mPos.X, myHrp and myHrp.Position.Y or (mPos.Y - 12), mPos.Z)
+                end
+            else
+                -- Floor-locked underground positioning: probes the real floor underneath the mob's actual position
+                -- so jumping/flying bosses never lift us into mid-air AND multi-level cave ramps never trap us below.
+                local tx = mPos.X - flatLook.X * 1.6
+                local tz = mPos.Z - flatLook.Z * 1.6
+                local surfAtMob   = resolveGroundSurfaceY(mPos.X, mPos.Z, mPos.Y, farmRp, 1.5, 140)
+                local surfAtStand = resolveGroundSurfaceY(tx, tz, mPos.Y, farmRp, 1.5, 140)
+                local liveSurf
+                if surfAtMob and ((not surfAtStand) or (surfAtMob - surfAtStand) > 3.5) then
+                    -- Offset behind mob stepped off a narrow cave stair/ledge; center under the mob's solid floor.
+                    tx, tz = mPos.X, mPos.Z
+                    liveSurf = surfAtMob
+                elseif surfAtMob and surfAtStand then
+                    liveSurf = math.min(surfAtMob, surfAtStand)
+                else
+                    liveSurf = surfAtMob or surfAtStand
+                end
+                if not liveSurf then
                     local myHrp = getHRP()
                     if myHrp then
-                        initSurf = resolveGroundSurfaceY(myHrp.Position.X, myHrp.Position.Z, myHrp.Position.Y, farmRp, 6, 140)
+                        liveSurf = resolveGroundSurfaceY(myHrp.Position.X, myHrp.Position.Z, myHrp.Position.Y, farmRp, 2.0, 140)
                     end
                 end
-                anchorY = initSurf
-                liveSurf = initSurf
-                dtBelow = 0.016
-            else
-                anchorY = _belowAnchor.surfaceY
-                local refY = anchorY or mPos.Y
-                liveSurf = resolveGroundSurfaceY(tx, tz, refY, farmRp, 8, 28)
-                    or resolveGroundSurfaceY(mPos.X, mPos.Z, refY, farmRp, 8, 28)
-                dtBelow = nowT - (_belowAnchor.lastAt or nowT)
+                local anchorY, dtBelow
+                if _belowAnchor.mob ~= mob then
+                    anchorY = liveSurf
+                    dtBelow = 0.016
+                else
+                    anchorY = _belowAnchor.surfaceY
+                    dtBelow = nowT - (_belowAnchor.lastAt or nowT)
+                end
+                local belowY, nextSurf = computeBelowUndergroundY(anchorY, liveSurf, mPos.Y, dist, dtBelow)
+                _belowAnchor.mob = mob
+                _belowAnchor.surfaceY = nextSurf
+                _belowAnchor.lastAt = nowT
+                standPos = Vector3.new(tx, belowY, tz)
             end
-            local belowY, nextSurf = computeBelowUndergroundY(anchorY, liveSurf, mPos.Y, dist, dtBelow)
-            _belowAnchor.mob = mob
-            _belowAnchor.surfaceY = nextSurf
-            _belowAnchor.lastAt = nowT
-            standPos = Vector3.new(tx, belowY, tz)
         elseif posMode == "Stand Front" then
             _belowAnchor.mob = nil; _belowAnchor.surfaceY = nil
             standPos = Vector3.new(mPos.X + flatLook.X * dist, bossRefY, mPos.Z + flatLook.Z * dist)
@@ -3672,7 +3767,10 @@ do (function()
         else
             S.farm.enabled = false
             S.farm.fastM1 = false
-            if S.quests then S.quests.autoStoryQuest = false end
+            if S.quests then
+                S.quests.autoStoryQuest = false
+                S.quests.autoBossBounty = false
+            end
             if S.gather then S.gather.enabled = false end
             if S.fish then S.fish.enabled = false end
             if S.player then S.player.flyEnabled = false end
@@ -3804,7 +3902,7 @@ do (function()
         if RunService and RunService.PreSimulation and type(RunService.PreSimulation.Connect) == "function" then
             local cPre = RunService.PreSimulation:Connect(function()
                 if not isAliveEpoch() then return end
-                local active = (S.farm.enabled or (S.quests and S.quests.autoStoryQuest) or (S.gather and S.gather.enabled)
+                local active = (S.farm.enabled or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)
                     or (S.player and S.player.flyEnabled) or (type(ClientCtx.isMoveActive) == "function" and ClientCtx.isMoveActive()))
                 if not active then return end
                 local hrp, hum = getHRP(), getHum()
@@ -3831,7 +3929,7 @@ do (function()
         if RunService and RunService.PostSimulation and type(RunService.PostSimulation.Connect) == "function" then
             local cPost = RunService.PostSimulation:Connect(function()
                 if not isAliveEpoch() then return end
-                local active = (S.farm.enabled or (S.quests and S.quests.autoStoryQuest) or (S.gather and S.gather.enabled)
+                local active = (S.farm.enabled or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)
                     or (S.player and S.player.flyEnabled) or (type(ClientCtx.isMoveActive) == "function" and ClientCtx.isMoveActive()))
                 if not active then return end
                 local hrp, hum = getHRP(), getHum()
@@ -3995,7 +4093,7 @@ do (function()
             lastWrittenCF, lastWrittenRoot = nil, nil
             return
         end
-        local wantActive = (S.farm.enabled or S.quests.autoStoryQuest or (S.gather and S.gather.enabled))
+        local wantActive = (S.farm.enabled or S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil) or (S.gather and S.gather.enabled))
             and (not CombatState.playerGuardPaused)
             and (not CombatState.acAlertPaused)
             and (not S.player.flyEnabled)
@@ -4324,7 +4422,7 @@ do (function()
                             local tokenOk = (not tokens or tokens.bow == myBowTok) and (CombatState._localBowToken == myLocalBowTok)
                             local pausedOrBlocked = CombatState.movement.blocked or CombatState.playerGuardPaused or CombatState.acAlertPaused
                             local stillWanted = S.farm.fastM1
-                                or ((S.farm.enabled or (S.quests and S.quests.autoStoryQuest) or (S.gather and S.gather.enabled)) and CombatState.holdTarget == target)
+                                or ((S.farm.enabled or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)) and CombatState.holdTarget == target)
                             if isAliveEpoch() and tokenOk and not pausedOrBlocked and stillWanted and isLocalAlive() then
                                 local freshCF = (target and target.Parent and isMobAlive(target)) and getAimCFForTarget(target, chargeSec, "Bow") or aimCF
                                 CombatState.combatAimPos = freshCF.Position
@@ -4432,7 +4530,7 @@ do (function()
                         local holdTask = task.delay(math.clamp(holdDur, 0.08, 1.5), function()
                             local tokenOk = (not tokens or tokens.holdSkill == myHoldTok) and (CombatState._localHoldSkillToken == myLocalHoldTok)
                             local pausedOrBlocked = (CombatState.movement and CombatState.movement.blocked) or CombatState.playerGuardPaused or CombatState.acAlertPaused
-                            local stillActive = S.farm.enabled or S.farm.fastM1 or (S.quests and S.quests.autoStoryQuest) or (S.gather and S.gather.enabled) or (S.farm.enabled == nil and S.farm.autoSkills == true)
+                            local stillActive = S.farm.enabled or S.farm.fastM1 or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled) or (S.farm.enabled == nil and S.farm.autoSkills == true)
                             if isAliveEpoch() and tokenOk and not pausedOrBlocked and stillActive and isLocalAlive() then
                                 pcall(function()
                                     Events.Combat:Fire({ action = skId, content = fireUid, args = { mouseHit = aimCF, move = moveVec, state = "end" } })
@@ -4571,7 +4669,8 @@ do (function()
     -- Unified combat step helper shared by BOTH MobFarm (02) AND AutoStoryQuest (06)
     local function stepCombatAgainst(target)
         local gatherCombat = S.gather and S.gather.enabled and CombatState.gatherCombatActive
-        if not (S.farm.enabled or S.quests.autoStoryQuest or gatherCombat) or CombatState.playerGuardPaused or CombatState.acAlertPaused
+        local bountyCombat = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
+        if not (S.farm.enabled or S.quests.autoStoryQuest or bountyCombat or gatherCombat) or CombatState.playerGuardPaused or CombatState.acAlertPaused
             or (S.player.flyEnabled and not (ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement()))
             or CombatState.movement.blocked or ClientCtx.isMoveActive() then
             clearCombatHold()
@@ -4593,7 +4692,8 @@ do (function()
                 local startMobPos = getModelPos(target)
                 local arrived = ClientCtx.moveToCFrame(destCF, false, function()
                     local gActive = S.gather and S.gather.enabled and CombatState.gatherCombatActive
-                    if not ((S.farm.enabled or S.quests.autoStoryQuest or gActive) and not CombatState.playerGuardPaused and not CombatState.acAlertPaused
+                    local bActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
+                    if not ((S.farm.enabled or S.quests.autoStoryQuest or bActive or gActive) and not CombatState.playerGuardPaused and not CombatState.acAlertPaused
                         and not CombatState.movement.blocked and isMobAlive(target)) then
                         return false
                     end
@@ -4631,9 +4731,10 @@ do (function()
         local isRangedPre = (wCatPre == "Bow" or wCatPre == "Staff" or wCatPre == "Gun")
         local approachThreshold = isRangedPre and 95 or 80
         local isHoverFarmMode = (S.farm.posMode == "Below" or S.farm.posMode == "Above")
+        local mobPosPre = getModelPos(target)
         local needCliffClimb = (not isHoverFarmMode) and hrp and destCF
             and ((destCF.Position.Y - hrp.Position.Y) > 6.5
-                or (isRangedPre and (destCF.Position - hrp.Position).Magnitude > 10 and not hasRangedLOS(hrp.Position, destCF.Position, target)))
+                or (isRangedPre and (destCF.Position - hrp.Position).Magnitude > 8 and not hasRangedLOS(hrp.Position, mobPosPre or destCF.Position, target)))
             and (os.clock() - (CombatState._lastCliffTransitAt or 0)) >= 2.0
         local grottoCross = type(ClientCtx.isInMossrootGrottoPos) == "function" and hrp and destCF
             and (ClientCtx.isInMossrootGrottoPos(hrp.Position) ~= ClientCtx.isInMossrootGrottoPos(destCF.Position))
@@ -4662,8 +4763,9 @@ do (function()
             end or nil)
             CombatState.approachActive = false
             local gActive = S.gather and S.gather.enabled and CombatState.gatherCombatActive
+            local bActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
             if not isAliveEpoch() or not isMobAlive(target) or CombatState.playerGuardPaused or CombatState.acAlertPaused or CombatState.movement.blocked
-                or not (S.farm.enabled or S.quests.autoStoryQuest or gActive) then return false end
+                or not (S.farm.enabled or S.quests.autoStoryQuest or bActive or gActive) then return false end
             hrp = getHRP()
             destCF = computeFarmTargetCF(target)
             if not hrp or not destCF then return false end
@@ -4674,16 +4776,57 @@ do (function()
             if (destCF.Position - hrp.Position).Magnitude > approachThreshold then return true end
         end
         -- Close-range target geometry, offsets and attack scheduling.
+        -- For ceiling-perched ambush spiders (AmbushState = Perch/Crawl/Warn), send the official
+        -- SpiderAmbush "Spot" event from floor level so they drop down; skip for 25s if stuck > 5s.
+        local isPerchedNow = type(ClientCtx.isCeilingAmbushMob) == "function" and ClientCtx.isCeilingAmbushMob(target)
+        local mobPosNow = getModelPos(target)
+        if isPerchedNow then
+            CombatState._perchSpotAt = CombatState._perchSpotAt or setmetatable({}, { __mode = "k" })
+            CombatState._perchSince  = CombatState._perchSince  or setmetatable({}, { __mode = "k" })
+            local nowP = os.clock()
+            if hrp and mobPosNow and (mobPosNow - hrp.Position).Magnitude <= 75 then
+                if not CombatState._perchSince[target] then
+                    CombatState._perchSince[target] = nowP
+                end
+                if (nowP - (CombatState._perchSpotAt[target] or 0)) >= 0.9 then
+                    CombatState._perchSpotAt[target] = nowP
+                    local saRem = type(ClientCtx.getAddonRemote) == "function" and ClientCtx.getAddonRemote("SpiderAmbush") or nil
+                    if saRem and saRem:IsA("RemoteEvent") then
+                        pcall(function() saRem:FireServer("Spot", target) end)
+                    end
+                end
+                if (nowP - CombatState._perchSince[target]) > 5.0 then
+                    if type(ClientCtx.CeilingPerchSkipUntil) == "table" then
+                        ClientCtx.CeilingPerchSkipUntil[target] = nowP + 25
+                    end
+                    CombatState._perchSince[target] = nil
+                    CombatState.currentTarget = nil
+                    clearCombatHold()
+                    return false
+                end
+            end
+        elseif CombatState._perchSince and CombatState._perchSince[target] then
+            CombatState._perchSince[target] = nil
+        end
+
         -- For ranged weapons (Bow/Staff/Gun), allow firing while kiting up to 115 studs away.
+        -- Never let terrain/map LOS raycasts block firing in Below mode, once already at destCF, or at close range.
         CombatState.holdTarget = target
         local eqUidNow = getEquippedToolInfo() or LocalPlayer:GetAttribute("EqWeapon")
         local wCatNow = ClientCtx.getWeaponCategory(eqUidNow)
         local isRanged = (wCatNow == "Bow" or wCatNow == "Staff" or wCatNow == "Gun")
-        local mobPosNow = getModelPos(target)
-        local hasClearShot = (not isRanged) or (not hrp) or (not mobPosNow) or hasRangedLOS(hrp.Position, mobPosNow, target)
+        local isHoverNow = (S.farm.posMode == "Below" or S.farm.posMode == "Above")
+        local distToDest = (hrp and destCF) and (destCF.Position - hrp.Position).Magnitude or math.huge
+        local distToMob = (hrp and mobPosNow) and (mobPosNow - hrp.Position).Magnitude or math.huge
+        local hasClearShot = (not isRanged)
+            or isHoverNow
+            or distToDest <= 10
+            or distToMob <= 18
+            or (not hrp) or (not mobPosNow)
+            or hasRangedLOS(hrp.Position, mobPosNow, target)
         local inRange = hrp and destCF and hasClearShot and (
-            (destCF.Position - hrp.Position).Magnitude <= 8
-            or (isRanged and mobPosNow and (mobPosNow - hrp.Position).Magnitude <= 115)
+            distToDest <= 8
+            or (isRanged and mobPosNow and distToMob <= 115)
         )
         if inRange then
             fireCombatRotation(target)
@@ -4695,7 +4838,8 @@ do (function()
     spawnLoop("MobFarm", function()
         local paused = CombatState.playerGuardPaused or CombatState.acAlertPaused or (CombatState.movement and CombatState.movement.blocked)
         if not S.farm.enabled or paused then
-            if not S.quests.autoStoryQuest or paused then
+            local bountyActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
+            if (not S.quests.autoStoryQuest and not bountyActive) or paused then
                 CombatState.currentTarget = nil
                 CombatState.currentTargetName = CombatState.acAlertPaused and "Paused (ACAlert)"
                     or (CombatState.playerGuardPaused and "Paused")
@@ -5232,7 +5376,8 @@ do (function()
             if range ~= range then range = 150 end
             range = math.clamp(range, 20, 500)
             local folder = Workspace:FindFirstChild("Mobs")
-            local farming = S.farm.enabled or S.quests.autoStoryQuest
+            local bountyActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
+            local farming = S.farm.enabled or S.quests.autoStoryQuest or bountyActive
             local target
             if farming then target = CombatState.currentTarget else target = IKState.activeTarget end
             local hum = checkInstaKillCandidate(target, folder, origin, range)
@@ -12495,10 +12640,17 @@ do (function()
                 QS.bountyText = "Accepted: " .. (mob ~= "" and mob or "Bounty")
                 notify("Boss Bounty", "Accepted Boss Bounty: " .. tostring(mob), 3.5)
             end
-        elseif st.state == "active" then
-            local mob = tostring(st.mob or st.boss or "")
+        elseif st.state == "hunt" or st.state == "active" then
+            local mob = tostring(st.boss or st.mob or "")
+            local disp = tostring(st.bossName or mob)
             ClientCtx.Combat.activeBountyMob = (mob ~= "") and mob or nil
-            QS.bountyText = mob ~= "" and ("Active: " .. mob) or "Active"
+            QS.bountyText = (disp ~= "") and ("Hunt: " .. disp) or "Hunting"
+        elseif st.state == "wait" then
+            ClientCtx.Combat.activeBountyMob = nil
+            local leftSec = math.max(0, math.floor(tonumber(st.left) or 0))
+            QS.bountyText = leftSec > 0
+                and ("Cooldown (%02d:%02d:%02d)"):format(math.floor(leftSec / 3600), math.floor((leftSec % 3600) / 60), leftSec % 60)
+                or "Cooldown"
         else
             ClientCtx.Combat.activeBountyMob = nil
             QS.bountyText = tostring(st.state or "Cooldown")
@@ -12868,7 +13020,8 @@ do (function()
         end
         local lastMobCheck = 0
         local function patrolStillWanted()
-            if not (S.farm.enabled or S.quests.autoStoryQuest) then return false end
+            local bountyActive = S.quests and S.quests.autoBossBounty and ClientCtx.Combat and ClientCtx.Combat.activeBountyMob ~= nil
+            if not (S.farm.enabled or S.quests.autoStoryQuest or bountyActive) then return false end
             if isGuardPaused() then return false end
             local now = os.clock()
             if (now - lastMobCheck) >= 0.35 then
@@ -13099,19 +13252,31 @@ do (function()
         if not hrp then return false end
 
         local bestMob, bestD = nil, math.huge
+        local bestPerch, bestPerchD = nil, math.huge
+        local nowFight = os.clock()
+        local isPerchedFn = ClientCtx.isCeilingAmbushMob
+        local perchSkip = ClientCtx.CeilingPerchSkipUntil
         for _, m in ipairs(getAllMobs(3000)) do
             local isFriendly = m:GetAttribute("PetOwner") ~= nil or m:GetAttribute("AddonHPFriendly") == true
             if not isFriendly then
                 local matched = matchesMobType(m, mobTypeName)
                 if matched then
-                    local p = getModelPos(m)
-                    if p then
-                        local d = (p - hrp.Position).Magnitude
-                        if d < bestD then bestD = d; bestMob = m end
+                    local perched = (type(isPerchedFn) == "function") and isPerchedFn(m) or false
+                    if not (perched and type(perchSkip) == "table" and (perchSkip[m] or 0) > nowFight) then
+                        local p = getModelPos(m)
+                        if p then
+                            local d = (p - hrp.Position).Magnitude
+                            if perched then
+                                if d < bestPerchD then bestPerchD = d; bestPerch = m end
+                            else
+                                if d < bestD then bestD = d; bestMob = m end
+                            end
+                        end
                     end
                 end
             end
         end
+        bestMob = bestMob or bestPerch
 
         if not bestMob then
             if not S.farm.enabled and type(ClientCtx.clearCombatHold) == "function" then
@@ -13803,6 +13968,15 @@ do (function()
             elseif isGuardPaused() then
                 QS.storyObjText = "Paused"
             end
+            -- Standalone Auto Boss Bounty: hunt active bounty boss even when Auto Story Quest & Auto Farm are off
+            if S.quests.autoBossBounty and not isGuardPaused() and not S.farm.enabled
+                and ClientCtx.Combat and ClientCtx.Combat.activeBountyMob and ClientCtx.Combat.activeBountyMob ~= "" then
+                if isLocalAlive() then
+                    fightMobType(ClientCtx.Combat.activeBountyMob)
+                    task.wait(0.12)
+                    return
+                end
+            end
             if not S.farm.enabled and type(ClientCtx.clearCombatHold) == "function" then
                 ClientCtx.clearCombatHold()
             end
@@ -13959,6 +14133,15 @@ do (function()
                 task.wait(0.12)
                 return
             end
+        end
+
+        -- Phase F: Active Boss Bounty fallback when Auto Boss Bounty is enabled alongside Auto Quest
+        if S.quests.autoBossBounty and ClientCtx.Combat and ClientCtx.Combat.activeBountyMob and ClientCtx.Combat.activeBountyMob ~= "" then
+            QS.storyQuestName = "Boss Bounty"
+            QS.storyObjText   = QS.bountyText
+            fightMobType(ClientCtx.Combat.activeBountyMob)
+            task.wait(0.12)
+            return
         end
 
         if not S.farm.enabled and type(ClientCtx.clearCombatHold) == "function" then
@@ -18060,6 +18243,7 @@ do (function()
 
         -- 2. Mobs & Bosses
         if S.esp.mobs or S.esp.bosses then
+            local isFestiveFn = ClientCtx.isFestiveXmasMob
             for _, mob in ipairs(getAllMobs(S.esp.maxDist)) do
                 local boss = isBossModel(mob)
                 if (boss and S.esp.bosses) or ((not boss) and S.esp.mobs) then
@@ -18069,8 +18253,10 @@ do (function()
                         local hp, maxHp = getMobHP(mob)
                         local frac = (maxHp > 0) and (hp / maxHp) or 1
                         local lv = mob:GetAttribute("MobLevel")
-                        local lbl = (lv and ("Lv." .. tostring(lv) .. " ") or "") .. getMobDisplayName(mob)
-                        local col = boss and Color3.fromRGB(251, 146, 60) or Color3.fromRGB(248, 113, 113)
+                        local festive = (type(isFestiveFn) == "function") and isFestiveFn(mob) or false
+                        local lbl = (lv and ("Lv." .. tostring(lv) .. " ") or "") .. getMobDisplayName(mob) .. (festive and " [XMAS]" or "")
+                        local col = festive and Color3.fromRGB(56, 189, 248)
+                            or (boss and Color3.fromRGB(251, 146, 60) or Color3.fromRGB(248, 113, 113))
                         drawEntitySlot(mob, pos, lbl, col, frac, nil, dist, frameNow)
                     end
                 end
@@ -19517,7 +19703,7 @@ do
 
         local ddFarmMode = gbLeft:AddDropdown("FarmMode", {
             Text = "Target Mode", Default = S.farm.mode,
-            Values = { "Nearest Mob", "Specific Mob", "Selected Zone", "Bosses Only", "Guild Hunt / Bounty" },
+            Values = { "Nearest Mob", "Festive Mobs (Xmas)", "Specific Mob", "Selected Zone", "Bosses Only", "Guild Hunt / Bounty" },
             Callback = function(v) S.farm.mode = v end,
         })
 
@@ -19554,10 +19740,11 @@ do
             Callback = function(v) S.farm.dist = v end,
         })
         bindFlags(gbLeft, "FarmOptions", "Farm Rules", S.farm, {
-            { "Boss route",          "bossRoute" },
-            { "Auto equip",          "autoEquip" },
-            { "Auto unleash spider", "autoSpiderUnleash" },
-        }, "Cycle boss spawns, keep weapon equipped, and auto break free from spider webs")
+            { "Prioritize Xmas mobs", "prioritizeXmasMobs" },
+            { "Boss route",           "bossRoute" },
+            { "Auto equip",           "autoEquip" },
+            { "Auto unleash spider",  "autoSpiderUnleash" },
+        }, "Prioritize festive Xmas mobs (falls back to regular mobs), cycle boss spawns, keep weapon equipped, and auto break free from spider webs")
         ui.lblFarmStatus = gbLeft:AddLabel("Target: Idle", true)
 
         bindFlags(gbRight, "FarmActions", "Skills & Attacks", S.farm, {
@@ -19912,7 +20099,12 @@ do
         local tgGuildHunts = gbRight:AddToggle("AutoGuildBoard", {
             Text = "Auto Guild Hunts", Default = S.quests.autoGuildBoard,
             Tooltip = "Automatically accepts and tracks guild board hunts & promotion trials",
-            Callback = function(v) S.quests.autoGuildBoard = v end,
+            Callback = function(v)
+                S.quests.autoGuildBoard = v
+                if v and type(ClientCtx.resetCombatMovement) == "function" then
+                    ClientCtx.resetCombatMovement()
+                end
+            end,
         })
         ClientCtx.Toggles.AutoGuildBoard = tgGuildHunts
 
@@ -19957,8 +20149,17 @@ do
 
         local tgBounty = gbRight:AddToggle("AutoBossBounty", {
             Text = "Auto Boss Bounty", Default = S.quests.autoBossBounty,
-            Tooltip = "Automatically claims completed boss bounties and accepts the next one",
-            Callback = function(v) S.quests.autoBossBounty = v end,
+            Tooltip = "Automatically accepts, hunts, and claims Boss Bounties",
+            Callback = function(v)
+                S.quests.autoBossBounty = v
+                if v and type(ClientCtx.resetCombatMovement) == "function" then
+                    ClientCtx.resetCombatMovement()
+                end
+                if not v and not S.farm.enabled and not S.quests.autoStoryQuest then
+                    ClientCtx.cancelMove()
+                    ClientCtx.clearCombatHold()
+                end
+            end,
         })
         ClientCtx.Toggles.AutoBossBounty = tgBounty
         ui.lblQuestStatus = gbRight:AddLabel("Guild: ? | Hunt: None", true)

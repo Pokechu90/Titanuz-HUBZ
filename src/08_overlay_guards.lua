@@ -2057,6 +2057,7 @@ do (function()
 
         -- 2. Mobs & Bosses
         if S.esp.mobs or S.esp.bosses then
+            local isFestiveFn = ClientCtx.isFestiveXmasMob
             for _, mob in ipairs(getAllMobs(S.esp.maxDist)) do
                 local boss = isBossModel(mob)
                 if (boss and S.esp.bosses) or ((not boss) and S.esp.mobs) then
@@ -2066,8 +2067,10 @@ do (function()
                         local hp, maxHp = getMobHP(mob)
                         local frac = (maxHp > 0) and (hp / maxHp) or 1
                         local lv = mob:GetAttribute("MobLevel")
-                        local lbl = (lv and ("Lv." .. tostring(lv) .. " ") or "") .. getMobDisplayName(mob)
-                        local col = boss and Color3.fromRGB(251, 146, 60) or Color3.fromRGB(248, 113, 113)
+                        local festive = (type(isFestiveFn) == "function") and isFestiveFn(mob) or false
+                        local lbl = (lv and ("Lv." .. tostring(lv) .. " ") or "") .. getMobDisplayName(mob) .. (festive and " [XMAS]" or "")
+                        local col = festive and Color3.fromRGB(56, 189, 248)
+                            or (boss and Color3.fromRGB(251, 146, 60) or Color3.fromRGB(248, 113, 113))
                         drawEntitySlot(mob, pos, lbl, col, frac, nil, dist, frameNow)
                     end
                 end

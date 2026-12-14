@@ -488,10 +488,17 @@ do (function()
                 QS.bountyText = "Accepted: " .. (mob ~= "" and mob or "Bounty")
                 notify("Boss Bounty", "Accepted Boss Bounty: " .. tostring(mob), 3.5)
             end
-        elseif st.state == "active" then
-            local mob = tostring(st.mob or st.boss or "")
+        elseif st.state == "hunt" or st.state == "active" then
+            local mob = tostring(st.boss or st.mob or "")
+            local disp = tostring(st.bossName or mob)
             ClientCtx.Combat.activeBountyMob = (mob ~= "") and mob or nil
-            QS.bountyText = mob ~= "" and ("Active: " .. mob) or "Active"
+            QS.bountyText = (disp ~= "") and ("Hunt: " .. disp) or "Hunting"
+        elseif st.state == "wait" then
+            ClientCtx.Combat.activeBountyMob = nil
+            local leftSec = math.max(0, math.floor(tonumber(st.left) or 0))
+            QS.bountyText = leftSec > 0
+                and ("Cooldown (%02d:%02d:%02d)"):format(math.floor(leftSec / 3600), math.floor((leftSec % 3600) / 60), leftSec % 60)
+                or "Cooldown"
         else
             ClientCtx.Combat.activeBountyMob = nil
             QS.bountyText = tostring(st.state or "Cooldown")
@@ -861,7 +868,8 @@ do (function()
         end
         local lastMobCheck = 0
         local function patrolStillWanted()
-            if not (S.farm.enabled or S.quests.autoStoryQuest) then return false end
+            local bountyActive = S.quests and S.quests.autoBossBounty and ClientCtx.Combat and ClientCtx.Combat.activeBountyMob ~= nil
+            if not (S.farm.enabled or S.quests.autoStoryQuest or bountyActive) then return false end
             if isGuardPaused() then return false end
             local now = os.clock()
             if (now - lastMobCheck) >= 0.35 then
@@ -1092,19 +1100,31 @@ do (function()
         if not hrp then return false end
 
         local bestMob, bestD = nil, math.huge
+        local bestPerch, bestPerchD = nil, math.huge
+        local nowFight = os.clock()
+        local isPerchedFn = ClientCtx.isCeilingAmbushMob
+        local perchSkip = ClientCtx.CeilingPerchSkipUntil
         for _, m in ipairs(getAllMobs(3000)) do
             local isFriendly = m:GetAttribute("PetOwner") ~= nil or m:GetAttribute("AddonHPFriendly") == true
             if not isFriendly then
                 local matched = matchesMobType(m, mobTypeName)
                 if matched then
-                    local p = getModelPos(m)
-                    if p then
-                        local d = (p - hrp.Position).Magnitude
-                        if d < bestD then bestD = d; bestMob = m end
+                    local perched = (type(isPerchedFn) == "function") and isPerchedFn(m) or false
+                    if not (perched and type(perchSkip) == "table" and (perchSkip[m] or 0) > nowFight) then
+                        local p = getModelPos(m)
+                        if p then
+                            local d = (p - hrp.Position).Magnitude
+                            if perched then
+                                if d < bestPerchD then bestPerchD = d; bestPerch = m end
+                            else
+                                if d < bestD then bestD = d; bestMob = m end
+                            end
+                        end
                     end
                 end
             end
         end
+        bestMob = bestMob or bestPerch
 
         if not bestMob then
             if not S.farm.enabled and type(ClientCtx.clearCombatHold) == "function" then
@@ -1796,6 +1816,15 @@ do (function()
             elseif isGuardPaused() then
                 QS.storyObjText = "Paused"
             end
+            -- Standalone Auto Boss Bounty: hunt active bounty boss even when Auto Story Quest & Auto Farm are off
+            if S.quests.autoBossBounty and not isGuardPaused() and not S.farm.enabled
+                and ClientCtx.Combat and ClientCtx.Combat.activeBountyMob and ClientCtx.Combat.activeBountyMob ~= "" then
+                if isLocalAlive() then
+                    fightMobType(ClientCtx.Combat.activeBountyMob)
+                    task.wait(0.12)
+                    return
+                end
+            end
             if not S.farm.enabled and type(ClientCtx.clearCombatHold) == "function" then
                 ClientCtx.clearCombatHold()
             end
@@ -1952,6 +1981,15 @@ do (function()
                 task.wait(0.12)
                 return
             end
+        end
+
+        -- Phase F: Active Boss Bounty fallback when Auto Boss Bounty is enabled alongside Auto Quest
+        if S.quests.autoBossBounty and ClientCtx.Combat and ClientCtx.Combat.activeBountyMob and ClientCtx.Combat.activeBountyMob ~= "" then
+            QS.storyQuestName = "Boss Bounty"
+            QS.storyObjText   = QS.bountyText
+            fightMobType(ClientCtx.Combat.activeBountyMob)
+            task.wait(0.12)
+            return
         end
 
         if not S.farm.enabled and type(ClientCtx.clearCombatHold) == "function" then

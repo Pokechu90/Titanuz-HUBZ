@@ -413,6 +413,7 @@ local S = {
         instaKillVis   = false,
         bossRoute      = false,
         bossTargets    = {},
+        prioritizeXmasMobs = false,
         autoSpiderUnleash = true,
     },
     parry = {
@@ -2130,6 +2131,30 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
         end
     end
 
+    -- Deep underground cave safety (e.g. Bonegrave Crypt at Y = -175):
+    -- Never fly a diagonal chord across Y < -92 outside the cave footprint (triggers Void rescue k1112t).
+    -- Rise vertically inside the cave first when leaving, and fly at surface altitude first when entering.
+    if not _viaCaveEntry then
+        local sp = hrp.Position
+        local tp = targetCF.Position
+        local flatDist = Vector3.new(tp.X - sp.X, 0, tp.Z - sp.Z).Magnitude
+        if flatDist > 90 then
+            if sp.Y < -90 and not isInMossrootGrottoPos(sp) and tp.Y > -88 then
+                local riseY = math.max(tp.Y, -55)
+                local okRise = moveToCFrame(CFrame.new(sp.X, riseY, sp.Z), false, stillWanted, true)
+                if not okRise or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                return moveToCFrame(targetCF, false, stillWanted, true)
+            elseif tp.Y < -90 and not wantsMossrootGrottoPos(tp) and sp.Y > -88 then
+                local approachY = math.max(sp.Y, -55)
+                local okOver = moveToCFrame(CFrame.new(tp.X, approachY, tp.Z), false, stillWanted, true)
+                if not okOver or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                return moveToCFrame(targetCF, false, stillWanted, true)
+            end
+        end
+    end
+
     -- If a cave destination's Y was raycast onto the mountain roof above the cave ceiling, clamp Y into the cave.
     if not _viaCaveEntry then
         local tp = targetCF.Position
@@ -2595,6 +2620,22 @@ ClientCtx.HoneypotLog    = {}
 ClientCtx.getMobHP       = getMobHP
 ClientCtx.isMobAlive     = isMobAlive
 ClientCtx.isBossModel    = isBossModel
+ClientCtx.CeilingPerchSkipUntil = setmetatable({}, { __mode = "k" })
+do
+    local CEILING_AMBUSH_STATES = { Perch = true, Crawl = true, Warn = true }
+    ClientCtx.isCeilingAmbushMob = function(mob)
+        if not mob or type(mob.GetAttribute) ~= "function" then return false end
+        local st = mob:GetAttribute("AmbushState")
+        return type(st) == "string" and CEILING_AMBUSH_STATES[st] == true
+    end
+    ClientCtx.isFestiveXmasMob = function(mob)
+        if not mob or not mob.Parent then return false end
+        if type(mob.GetAttribute) == "function" and mob:GetAttribute("XmasDressedK0512k") ~= nil then
+            return true
+        end
+        return type(mob.FindFirstChild) == "function" and mob:FindFirstChild("XmasCosmeticK0512k") ~= nil
+    end
+end
 ClientCtx.getMobDisplayName = getMobDisplayName
 ClientCtx.matchesMobType    = matchesMobType
 ClientCtx.getAllMobs      = getAllMobs

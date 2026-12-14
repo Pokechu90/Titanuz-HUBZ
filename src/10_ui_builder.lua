@@ -298,7 +298,7 @@ do
 
         local ddFarmMode = gbLeft:AddDropdown("FarmMode", {
             Text = "Target Mode", Default = S.farm.mode,
-            Values = { "Nearest Mob", "Specific Mob", "Selected Zone", "Bosses Only", "Guild Hunt / Bounty" },
+            Values = { "Nearest Mob", "Festive Mobs (Xmas)", "Specific Mob", "Selected Zone", "Bosses Only", "Guild Hunt / Bounty" },
             Callback = function(v) S.farm.mode = v end,
         })
 
@@ -335,10 +335,11 @@ do
             Callback = function(v) S.farm.dist = v end,
         })
         bindFlags(gbLeft, "FarmOptions", "Farm Rules", S.farm, {
-            { "Boss route",          "bossRoute" },
-            { "Auto equip",          "autoEquip" },
-            { "Auto unleash spider", "autoSpiderUnleash" },
-        }, "Cycle boss spawns, keep weapon equipped, and auto break free from spider webs")
+            { "Prioritize Xmas mobs", "prioritizeXmasMobs" },
+            { "Boss route",           "bossRoute" },
+            { "Auto equip",           "autoEquip" },
+            { "Auto unleash spider",  "autoSpiderUnleash" },
+        }, "Prioritize festive Xmas mobs (falls back to regular mobs), cycle boss spawns, keep weapon equipped, and auto break free from spider webs")
         ui.lblFarmStatus = gbLeft:AddLabel("Target: Idle", true)
 
         bindFlags(gbRight, "FarmActions", "Skills & Attacks", S.farm, {
@@ -693,7 +694,12 @@ do
         local tgGuildHunts = gbRight:AddToggle("AutoGuildBoard", {
             Text = "Auto Guild Hunts", Default = S.quests.autoGuildBoard,
             Tooltip = "Automatically accepts and tracks guild board hunts & promotion trials",
-            Callback = function(v) S.quests.autoGuildBoard = v end,
+            Callback = function(v)
+                S.quests.autoGuildBoard = v
+                if v and type(ClientCtx.resetCombatMovement) == "function" then
+                    ClientCtx.resetCombatMovement()
+                end
+            end,
         })
         ClientCtx.Toggles.AutoGuildBoard = tgGuildHunts
 
@@ -738,8 +744,17 @@ do
 
         local tgBounty = gbRight:AddToggle("AutoBossBounty", {
             Text = "Auto Boss Bounty", Default = S.quests.autoBossBounty,
-            Tooltip = "Automatically claims completed boss bounties and accepts the next one",
-            Callback = function(v) S.quests.autoBossBounty = v end,
+            Tooltip = "Automatically accepts, hunts, and claims Boss Bounties",
+            Callback = function(v)
+                S.quests.autoBossBounty = v
+                if v and type(ClientCtx.resetCombatMovement) == "function" then
+                    ClientCtx.resetCombatMovement()
+                end
+                if not v and not S.farm.enabled and not S.quests.autoStoryQuest then
+                    ClientCtx.cancelMove()
+                    ClientCtx.clearCombatHold()
+                end
+            end,
         })
         ClientCtx.Toggles.AutoBossBounty = tgBounty
         ui.lblQuestStatus = gbRight:AddLabel("Guild: ? | Hunt: None", true)
