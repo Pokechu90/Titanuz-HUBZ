@@ -576,6 +576,11 @@ do (function()
         if surfaceY > -89 and targetY < -93.5 then
             targetY = math.min(-93.5, hardCeilingY)
         end
+        -- Inside Mossroot Grotto (Box.Min.Y = -310, Floor = -300): stay safely above -307.5 so
+        -- Eldforge Void rescue (k1112t) never triggers while keeping HRP >= 3.8 st below the floor.
+        if surfaceY <= -250 and surfaceY >= -305 and targetY < -307.5 then
+            targetY = math.min(-307.5, hardCeilingY)
+        end
         return targetY, surfaceY
     end
     ClientCtx.computeBelowUndergroundY = computeBelowUndergroundY

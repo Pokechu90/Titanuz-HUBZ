@@ -2033,6 +2033,36 @@ local function isInsideBox(p, bmin, bmax)
         and p.Y >= bmin.Y and p.Y <= bmax.Y
 end
 
+local MOSSROOT_GROTTO = {
+    min = Vector3.new(1020, -310, 900),
+    max = Vector3.new(1250, -230, 1020),
+    enterPos = Vector3.new(2037, -79, 65),
+    exitPos  = Vector3.new(1233, -296, 960),
+}
+
+local function findMossrootPrompt(isEnter)
+    local decor = Workspace and Workspace:FindFirstChild("EldforgeAddonsDecor")
+    if not decor then return nil end
+    if isEnter then
+        local mouth = decor:FindFirstChild("MossrootGrottoMouth")
+        local gate = mouth and mouth:FindFirstChild("GrottoEnter")
+        return gate and gate:FindFirstChild("GrottoPrompt") or nil
+    else
+        local grotto = decor:FindFirstChild("MossrootGrotto")
+        local marks = grotto and grotto:FindFirstChild("Marks")
+        local gate = marks and marks:FindFirstChild("GrottoExit")
+        return gate and gate:FindFirstChild("GrottoPrompt") or nil
+    end
+end
+
+local function isInMossrootGrottoPos(p)
+    return isInsideBox(p, MOSSROOT_GROTTO.min, MOSSROOT_GROTTO.max)
+end
+
+local function wantsMossrootGrottoPos(p)
+    return isInsideXZ(p, MOSSROOT_GROTTO.min, MOSSROOT_GROTTO.max) and p.Y <= -220 and p.Y >= -340
+end
+
 local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
     if typeof(targetCF) ~= "CFrame" then return false end
     if type(ClientCtx.releaseFallExemption) == "function" then
@@ -2042,6 +2072,60 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
     local hrp = getHRP(char)
     local hum = getHum(char)
     if not hrp or not hum then return false end
+
+    -- Route cleanly through Mossroot Grotto's real portal prompts instead of flying across the
+    -- Y = -95..-230 empty void gap (which triggers Eldforge's Void rescue k1112t).
+    if not _viaCaveEntry then
+        local tp = targetCF.Position
+        local inGrottoNow = isInMossrootGrottoPos(hrp.Position)
+        local wantGrotto = wantsMossrootGrottoPos(tp)
+        if wantGrotto and tp.Y < -307.5 then
+            local rot = targetCF - targetCF.Position
+            targetCF = CFrame.new(tp.X, -307.5, tp.Z) * rot
+            tp = targetCF.Position
+        end
+        if wantGrotto and not inGrottoNow then
+            local okEnt = moveToCFrame(CFrame.new(MOSSROOT_GROTTO.enterPos), false, stillWanted, true)
+            if not okEnt or not isAliveEpoch() then return false end
+            if stillWanted and not stillWanted() then return false end
+            local pp = findMossrootPrompt(true)
+            if pp and pp:IsA("ProximityPrompt") and pp.Enabled and type(ClientCtx.triggerPrompt) == "function" then
+                ClientCtx.triggerPrompt(pp, math.max(tonumber(pp.HoldDuration) or 0.35, 0.35) + 0.15)
+                local wt = os.clock()
+                while isAliveEpoch() and (os.clock() - wt) < 4.0 do
+                    if stillWanted and not stillWanted() then return false end
+                    local curHrp = getHRP()
+                    if curHrp and isInMossrootGrottoPos(curHrp.Position) then break end
+                    task.wait(0.1)
+                end
+            end
+            local postHrp = getHRP()
+            if not postHrp or not isInMossrootGrottoPos(postHrp.Position) then
+                return false
+            end
+            return moveToCFrame(targetCF, false, stillWanted, true)
+        elseif inGrottoNow and not wantGrotto then
+            local okEx = moveToCFrame(CFrame.new(MOSSROOT_GROTTO.exitPos), false, stillWanted, true)
+            if not okEx or not isAliveEpoch() then return false end
+            if stillWanted and not stillWanted() then return false end
+            local pp = findMossrootPrompt(false)
+            if pp and pp:IsA("ProximityPrompt") and pp.Enabled and type(ClientCtx.triggerPrompt) == "function" then
+                ClientCtx.triggerPrompt(pp, math.max(tonumber(pp.HoldDuration) or 0.35, 0.35) + 0.15)
+                local wt = os.clock()
+                while isAliveEpoch() and (os.clock() - wt) < 4.0 do
+                    if stillWanted and not stillWanted() then return false end
+                    local curHrp = getHRP()
+                    if curHrp and not isInMossrootGrottoPos(curHrp.Position) then break end
+                    task.wait(0.1)
+                end
+            end
+            local postHrp = getHRP()
+            if not postHrp or isInMossrootGrottoPos(postHrp.Position) then
+                return false
+            end
+            return moveToCFrame(targetCF, false, stillWanted, true)
+        end
+    end
 
     -- If a cave destination's Y was raycast onto the mountain roof above the cave ceiling, clamp Y into the cave.
     if not _viaCaveEntry then
@@ -3113,6 +3197,11 @@ do (function()
         -- Avoid dipping into OceanController drowning plane (-95) on low beaches while staying underground
         if surfaceY > -89 and targetY < -93.5 then
             targetY = math.min(-93.5, hardCeilingY)
+        end
+        -- Inside Mossroot Grotto (Box.Min.Y = -310, Floor = -300): stay safely above -307.5 so
+        -- Eldforge Void rescue (k1112t) never triggers while keeping HRP >= 3.8 st below the floor.
+        if surfaceY <= -250 and surfaceY >= -305 and targetY < -307.5 then
+            targetY = math.min(-307.5, hardCeilingY)
         end
         return targetY, surfaceY
     end
