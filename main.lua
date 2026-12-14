@@ -418,7 +418,7 @@ local S = {
         autoEquip      = true,
         instaKill      = false,
         instaKillMode  = "Hybrid",      -- Hybrid | HP Zero | Void Drop
-        instaKillThreshold = 85,
+        instaKillThreshold = 90,
         instaKillRange = 150,
         instaKillRecoveryWindow = 0.65, -- bounded coverage, not a measured server window
         instaKillRetryInterval = 0.06,
@@ -5320,9 +5320,26 @@ do (function()
         end
         record.lastDown, record.lastState, record.lastRagdoll = down, state, ragdoll
 
+        local threshold = tonumber(S.farm.instaKillThreshold) or 90
+        if threshold ~= threshold then threshold = 90 end
+        threshold = math.clamp(threshold, 5, 100)
+        local addonHP = tonumber(mob:GetAttribute("AddonHP"))
+        local addonMaxHP = tonumber(mob:GetAttribute("AddonMaxHP"))
+        local hpCur = (addonHP and addonMaxHP and addonMaxHP > 0) and addonHP or hum.Health
+        local hpMax = (addonHP and addonMaxHP and addonMaxHP > 0) and addonMaxHP or hum.MaxHealth
+        local hpPct = (hpMax > 0) and ((hpCur / hpMax) * 100) or 100
+        local damaged = (hpMax > 0 and hpCur < hpMax) or (hum.MaxHealth > 0 and hum.Health < hum.MaxHealth)
+        local thresholdMet = (threshold >= 100) or (damaged and hpPct <= threshold)
+
+        if not thresholdMet then
+            record.recovering, record.remaining, record.waitForClear = false, 0, false
+            record.lastNetOwner = false
+            record.armed = down
+            return false, ("Waiting HP <= %d%% (now %.0f%%)"):format(math.floor(threshold + 0.5), math.clamp(hpPct, 0, 100))
+        end
+
         -- Fast trigger: when we actually hold network ownership of the mob (from launch, knockback,
-        -- parry, SimulationRadius, or stagger) and it has been hit or disturbed, fire immediately.
-        local damaged = hum.MaxHealth > 0 and hum.Health < hum.MaxHealth
+        -- parry, SimulationRadius, or stagger) and HP is at/below threshold, fire immediately.
         local directOwnerTrigger = (netOwner == true) and (netOwnerEdge or isAirOrKnock or down or damaged)
 
         if record.recovering and newKnock and netOwner ~= true then
@@ -5449,11 +5466,12 @@ do (function()
                         if isAliveEpoch() and S.farm.instaKill then killNearbyNPCs(target) end
                     end
                     table.insert(record.connections, hum.StateChanged:Connect(changed))
-                    for _, attribute in ipairs({ "Ragdoll", "SE_Stun", "QA_StunUntil", "Stagger", "Staggered", "StaggerUntil", "Launched", "Airborne", "Knockback" }) do
+                    table.insert(record.connections, hum.HealthChanged:Connect(changed))
+                    for _, attribute in ipairs({ "AddonHP", "Ragdoll", "SE_Stun", "QA_StunUntil", "Stagger", "Staggered", "StaggerUntil", "Launched", "Airborne", "Knockback" }) do
                         table.insert(record.connections, target:GetAttributeChangedSignal(attribute):Connect(changed))
                     end
                 end
-                local shouldWrite = observeInstaKillRecovery(target, hum, record)
+                local shouldWrite, waitReason = observeInstaKillRecovery(target, hum, record)
                 if shouldWrite and hum.Health > 0 then
                     record.remaining = record.remaining - 1
                     local interval = tonumber(S.farm.instaKillRetryInterval) or 0.06
@@ -5487,6 +5505,7 @@ do (function()
                 end
                 result.status = result.attempted > 0 and "HP-zero attempted; outcome unverified"
                     or hum.Health <= 0 and "Local HP 0: no duplicate write; outcome unverified"
+                    or waitReason
                     or "One target: waiting knock/stun -> recovery"
             else
                 IKState.activeTarget = nil
@@ -19892,6 +19911,11 @@ do
             depIK:AddSlider("InstaKillRange", {
                 Text = "Trigger Range", Default = S.farm.instaKillRange, Min = 20, Max = 500, Rounding = 0, Suffix = " st",
                 Callback = function(v) S.farm.instaKillRange = v end,
+            })
+            depIK:AddSlider("InstaKillThreshold", {
+                Text = "HP Threshold", Default = S.farm.instaKillThreshold, Min = 5, Max = 100, Rounding = 0, Suffix = "%",
+                Tooltip = "Only procs once target HP is at or below this % (<=99% ensures damage credit for XP/drops)",
+                Callback = function(v) S.farm.instaKillThreshold = v end,
             })
             ui.lblInstaKillStatus = depIK:AddLabel("IK: Idle", true)
         else

@@ -463,6 +463,11 @@ do
                 Text = "Trigger Range", Default = S.farm.instaKillRange, Min = 20, Max = 500, Rounding = 0, Suffix = " st",
                 Callback = function(v) S.farm.instaKillRange = v end,
             })
+            depIK:AddSlider("InstaKillThreshold", {
+                Text = "HP Threshold", Default = S.farm.instaKillThreshold, Min = 5, Max = 100, Rounding = 0, Suffix = "%",
+                Tooltip = "Only procs once target HP is at or below this % (<=99% ensures damage credit for XP/drops)",
+                Callback = function(v) S.farm.instaKillThreshold = v end,
+            })
             ui.lblInstaKillStatus = depIK:AddLabel("IK: Idle", true)
         else
             S.farm.instaKill = false
