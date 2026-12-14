@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.1",
+    Version       = "2.2",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.1",
+    version = "2.2",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -603,7 +603,7 @@ local S = {
         acAlertGuard   = true,
         webhookEnabled    = false,
         webhookUrl        = "",
-        webhookEvents     = { Staff = true, Boss = true, Death = true, Drop = true },
+        webhookEvents     = { Staff = true, Boss = false, Death = true, Drop = true, Join = true },
         webhookDropRarity = "Epic",     -- Rare | Epic | Legendary
         webhookPing       = "None",     -- None | @everyone | @here | Custom
         webhookPingCustom = "",

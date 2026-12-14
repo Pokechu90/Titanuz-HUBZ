@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.1",
+    Version       = "2.2",
     Edition       = "Free", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = false,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.1",
+    version = "2.2",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -603,7 +603,7 @@ local S = {
         acAlertGuard   = true,
         webhookEnabled    = false,
         webhookUrl        = "",
-        webhookEvents     = { Staff = true, Boss = true, Death = true, Drop = true },
+        webhookEvents     = { Staff = true, Boss = false, Death = true, Drop = true, Join = true },
         webhookDropRarity = "Epic",     -- Rare | Epic | Legendary
         webhookPing       = "None",     -- None | @everyone | @here | Custom
         webhookPingCustom = "",
@@ -20491,10 +20491,37 @@ end
         return (okP and ProfileUtil or nil), (okE and Events or nil), (okC and CombatUtils or nil)
     end
 
+    local function isCharDeployedSafe(CombatUtils)
+        local ch = LocalPlayer and LocalPlayer.Character
+        if not ch then return false end
+        if ch:GetAttribute("Deployed") == true then return true end
+        if CombatUtils and type(CombatUtils.IsDeployed) == "function" then
+            local ok, res = pcall(function() return CombatUtils:IsDeployed(ch) end)
+            if ok and res == true then return true end
+        end
+        return false
+    end
+
+    local function findSlotIdObj(ProfileUtil)
+        local gd = ReplicatedStorage and ReplicatedStorage:FindFirstChild("GameData")
+        local pds = gd and gd:FindFirstChild("PlayerData")
+        local pd = pds and pds:FindFirstChild(tostring(LocalPlayer.UserId))
+        local direct = pd and pd:FindFirstChild("SlotID")
+        if direct then return direct end
+        if ProfileUtil and type(ProfileUtil.GetObj) == "function" then
+            local okObj, obj = pcall(function() return ProfileUtil:GetObj(LocalPlayer, { "SlotID" }) end)
+            if okObj and obj then return obj end
+        end
+        return nil
+    end
+
     function ClientCtx.isCharacterDeployed()
+        local ch = LocalPlayer and LocalPlayer.Character
+        if ch and ch:GetAttribute("Deployed") == true then return true end
+        if ch and ch:GetAttribute("Deployed") == false then return false end
         local _, _, CombatUtils = getEldforgeMenuModules()
         if CombatUtils and type(CombatUtils.IsDeployed) == "function" then
-            local ok, res = pcall(function() return CombatUtils:IsDeployed(LocalPlayer.Character) end)
+            local ok, res = pcall(function() return CombatUtils:IsDeployed(ch) end)
             if ok then return res == true end
         end
         local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
@@ -20503,7 +20530,7 @@ end
         local menuHud = root and root:FindFirstChild("MenuHUD")
         local mainMenu = menuHud and menuHud:FindFirstChild("MainMenu")
         if mainMenu and mainMenu.Visible then return false end
-        return LocalPlayer.Character ~= nil and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") ~= nil
+        return ch ~= nil and ch:FindFirstChild("HumanoidRootPart") ~= nil
     end
 
     local function findEldforgeLoadingGui()
@@ -20573,22 +20600,25 @@ end
             local tWait = os.clock()
             while isAliveEpoch() and (os.clock() - tWait) < 15 do
                 ProfileUtil, Events, CombatUtils = getEldforgeMenuModules()
-                if ProfileUtil and Events and CombatUtils then break end
+                if not Events and type(ClientCtx.getEvents) == "function" then
+                    Events = ClientCtx.getEvents()
+                end
+                if Events then break end
                 task.wait(0.25)
             end
-            if not (ProfileUtil and Events and CombatUtils) then
-                return false, "modules_missing"
+            if not Events then
+                return false, "events_missing"
             end
-            if CombatUtils:IsDeployed(LocalPlayer.Character) then
+            if isCharDeployedSafe(CombatUtils) then
                 return true, "already_deployed"
             end
 
-            -- Wait for SlotID value object to replicate
+            -- Wait for SlotID value object to replicate (directly via GameData.PlayerData; does not require ProfileUtil)
             local slotIdObj = nil
             local tSlotWait = os.clock()
-            while isAliveEpoch() and (os.clock() - tSlotWait) < 12 do
-                local okObj, obj = pcall(function() return ProfileUtil:GetObj(LocalPlayer, { "SlotID" }) end)
-                if okObj and obj then slotIdObj = obj; break end
+            while isAliveEpoch() and (os.clock() - tSlotWait) < 10 do
+                slotIdObj = findSlotIdObj(ProfileUtil)
+                if slotIdObj then break end
                 task.wait(0.25)
             end
 
@@ -20617,7 +20647,7 @@ end
 
             task.wait(0.35)
             if not isAliveEpoch() then return false, "unloaded" end
-            if CombatUtils:IsDeployed(LocalPlayer.Character) then
+            if isCharDeployedSafe(CombatUtils) then
                 return true, "already_deployed"
             end
 
@@ -20640,7 +20670,7 @@ end
             local tDep = os.clock()
             local fallbackCount = 0
             while isAliveEpoch() and (os.clock() - tDep) < 12 do
-                if CombatUtils:IsDeployed(LocalPlayer.Character) then
+                if isCharDeployedSafe(CombatUtils) then
                     dismissStuckLoadingScreen(true)
                     if mmMod and mmMod:IsA("ModuleScript") then
                         local okReq, mmCtrl = pcall(require, mmMod)
@@ -20653,8 +20683,8 @@ end
                 end
                 local elapsed = os.clock() - tDep
                 if (not deployedViaCtrl and fallbackCount == 0)
-                    or (fallbackCount == 0 and elapsed >= 3.0)
-                    or (fallbackCount == 1 and elapsed >= 7.0) then
+                    or (fallbackCount == 0 and elapsed >= 2.5)
+                    or (fallbackCount == 1 and elapsed >= 6.5) then
                     fallbackCount = fallbackCount + 1
                     dismissStuckLoadingScreen(true)
                     pcall(function() Events.Server:Fire("DeployServer") end)
@@ -20662,7 +20692,7 @@ end
                 task.wait(0.2)
             end
 
-            return CombatUtils:IsDeployed(LocalPlayer.Character) == true, "timeout"
+            return isCharDeployedSafe(CombatUtils) == true, "timeout"
         end)
         autoSlotRunning = false
         if okRun and resA then
@@ -20702,6 +20732,7 @@ end
         return false, "fire_failed"
     end
 
+    local joinWebhookSent = false
     spawnLoop("AutoSlotWatcher", function()
         if S.session and S.session.autoPickFaction then
             local pickAttr = LocalPlayer:GetAttribute("FactionPickK1312bt") == true
@@ -20709,6 +20740,24 @@ end
             local pickGui = pg and pg:FindFirstChild("FactionPickK1312bt")
             if pickAttr or (pickGui and pickGui:IsA("ScreenGui") and pickGui.Enabled == true) then
                 ClientCtx.tryAutoPickFaction(false)
+            end
+        end
+        if not joinWebhookSent and ClientCtx.isCharacterDeployed() then
+            if S.guard and S.guard.webhookEnabled and S.guard.webhookEvents and S.guard.webhookEvents.Join then
+                joinWebhookSent = true
+                local hrpJ = getHRP()
+                local zoneJ = (hrpJ and hrpJ.Position.Z > 15000) and "Snow Rift"
+                    or tostring(LocalPlayer:GetAttribute("CurrentZone") or "Overworld")
+                local shortJob = tostring(game.JobId or ""):sub(1, 8)
+                if shortJob == "" then shortJob = "Private" end
+                ClientCtx.sendWebhook("Joined World", nil, 0x38BDF8, {
+                    fields = {
+                        { name = "Server",  value = shortJob, inline = true },
+                        { name = "Players", value = ("%d/%d"):format(#Players:GetPlayers(), Players.MaxPlayers or 0), inline = true },
+                        { name = "Zone",    value = zoneJ, inline = true },
+                    },
+                    ping = false,
+                })
             end
         end
         if autoSlotDoneThisBoot then
@@ -22654,7 +22703,7 @@ do
         local depHook = gbRight:AddDependencyBox()
         depHook:SetupDependencies({ { tgHook, true } })
         depHook:AddInput("WebhookUrl", { Text = "URL", Default = S.guard.webhookUrl, Placeholder = "https://discord.com/api/webhooks/...", Finished = true, Callback = function(v) S.guard.webhookUrl = v end })
-        bindMulti(depHook, "WebhookEvents", "Events", S.guard, "webhookEvents", { "Staff", "Boss", "Death", "Drop" }, "Alerts sent to Discord")
+        bindMulti(depHook, "WebhookEvents", "Events", S.guard, "webhookEvents", { "Staff", "Boss", "Death", "Drop", "Join" }, "Alerts sent to Discord (Join sends a clean silent server-entry embed)")
         depHook:AddDropdown("WebhookDropRarity", {
             Text = "Min Drop Rarity", Default = S.guard.webhookDropRarity or "Epic",
             Values = { "Rare", "Epic", "Legendary" },

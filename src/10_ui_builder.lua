@@ -1290,7 +1290,7 @@ do
         local depHook = gbRight:AddDependencyBox()
         depHook:SetupDependencies({ { tgHook, true } })
         depHook:AddInput("WebhookUrl", { Text = "URL", Default = S.guard.webhookUrl, Placeholder = "https://discord.com/api/webhooks/...", Finished = true, Callback = function(v) S.guard.webhookUrl = v end })
-        bindMulti(depHook, "WebhookEvents", "Events", S.guard, "webhookEvents", { "Staff", "Boss", "Death", "Drop" }, "Alerts sent to Discord")
+        bindMulti(depHook, "WebhookEvents", "Events", S.guard, "webhookEvents", { "Staff", "Boss", "Death", "Drop", "Join" }, "Alerts sent to Discord (Join sends a clean silent server-entry embed)")
         depHook:AddDropdown("WebhookDropRarity", {
             Text = "Min Drop Rarity", Default = S.guard.webhookDropRarity or "Epic",
             Values = { "Rare", "Epic", "Legendary" },
