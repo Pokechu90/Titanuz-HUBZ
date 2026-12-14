@@ -512,6 +512,74 @@ do (function()
         return nil
     end
 
+    -- Resolve raw solid floor surface Y (hit.Position.Y) at (x, z) without adding standing clearance.
+    -- Used by Below combat mode to lock the character strictly underground even when mobs jump or fly.
+    local function resolveGroundSurfaceY(x, z, refY, rp, maxUp, maxDown)
+        if not rp then return nil end
+        local upLimit = tonumber(maxUp) or 7
+        local downLimit = tonumber(maxDown) or 140
+        for _, lift in ipairs({ 4.5, 11.0 }) do
+            local originY = refY + lift
+            local gHit = Workspace:Raycast(Vector3.new(x, originY, z), Vector3.new(0, -(downLimit + lift), 0), rp)
+            if gHit and gHit.Instance and gHit.Instance.CanCollide
+                and (not gHit.Normal or gHit.Normal.Y >= 0.45)
+                and (not Enum or not Enum.Material or gHit.Material ~= Enum.Material.Water) then
+                local sy = gHit.Position.Y
+                if sy <= refY + upLimit then
+                    return sy
+                end
+            end
+        end
+        return nil
+    end
+
+    -- Pure floor-locked underground Y solver for combat Below mode:
+    -- Never lets character surface or float when the mob jumps/leaps/flies, while smoothly
+    -- tracking real terrain elevation when the mob walks across hills or downward slopes.
+    local BELOW_MIN_HEAD_DEPTH = 3.8  -- HRP Y <= surfaceY - 3.8 keeps R6 head top (HRP+2.5) >= 1.3 st underground
+    local BELOW_UPHILL_MAX_RATE = 24  -- bounded upward slope tracking rate (st/s)
+    local function computeBelowUndergroundY(anchorSurfaceY, liveSurfaceY, mobY, dist, dt)
+        local d = math.clamp(tonumber(dist) or 7, 2, 45)
+        local stepDt = math.clamp(tonumber(dt) or 0.016, 0, 0.25)
+        local surfaceY = anchorSurfaceY
+
+        if liveSurfaceY ~= nil then
+            if surfaceY == nil then
+                surfaceY = liveSurfaceY
+            elseif liveSurfaceY <= surfaceY then
+                -- Downhill slope: drop immediately so character never pokes above declining ground
+                surfaceY = liveSurfaceY
+            elseif liveSurfaceY <= (surfaceY + 8.0) and (mobY == nil or liveSurfaceY <= mobY + 1.5) then
+                -- Uphill slope: rise smoothly with bounded rate; reject roofs/ceilings above the mob
+                local maxStep = math.max(0.5, BELOW_UPHILL_MAX_RATE * stepDt)
+                surfaceY = math.min(liveSurfaceY, surfaceY + maxStep)
+            end
+        end
+
+        if surfaceY == nil then
+            local fallbackBase = (mobY or 0) - 3.0
+            return fallbackBase - math.max(d, BELOW_MIN_HEAD_DEPTH), nil
+        end
+
+        -- Standing mob HRP sits ~surfaceY + 3.0; desiredY preserves melee/skill reach while
+        -- hardCeilingY guarantees the character stays strictly underground on every frame.
+        local desiredY = (surfaceY + 3.0) - d
+        local hardCeilingY = surfaceY - BELOW_MIN_HEAD_DEPTH
+        if liveSurfaceY ~= nil and liveSurfaceY <= surfaceY + 8.0 then
+            hardCeilingY = math.min(hardCeilingY, liveSurfaceY - BELOW_MIN_HEAD_DEPTH)
+        end
+        local targetY = math.min(desiredY, hardCeilingY)
+        if mobY ~= nil then
+            targetY = math.min(targetY, mobY - BELOW_MIN_HEAD_DEPTH)
+        end
+        -- Avoid dipping into OceanController drowning plane (-95) on low beaches while staying underground
+        if surfaceY > -89 and targetY < -93.5 then
+            targetY = math.min(-93.5, hardCeilingY)
+        end
+        return targetY, surfaceY
+    end
+    ClientCtx.computeBelowUndergroundY = computeBelowUndergroundY
+
     local function hasRangedLOS(fromPos, targetPos, mob)
         local rp = getFarmRayParams(mob)
         if not rp then return true end
@@ -524,6 +592,7 @@ do (function()
         return (hit.Position - eyeTo).Magnitude <= 2.2
     end
     local _smoothLookTarget, _smoothFlatLook, _smoothLookAt = nil, nil, 0
+    local _belowAnchor = { mob = nil, surfaceY = nil, lastAt = 0 }
     local function computeFarmTargetCF(mob)
         local mPos = getModelPos(mob)
         if not mPos then return nil end
@@ -672,11 +741,40 @@ do (function()
                 standPos = bestPos
             end
         elseif posMode == "Below" then
-            -- Slight horizontal offset avoids vertical lookAt singularity while staying in melee/ranged reach
-            standPos = mPos - flatLook * 1.6 - Vector3.new(0, dist, 0)
+            -- Floor-locked underground positioning: locks under the real ground surface on attach
+            -- so jumping/flying bosses never lift us into mid-air, while following terrain slopes.
+            local tx = mPos.X - flatLook.X * 1.6
+            local tz = mPos.Z - flatLook.Z * 1.6
+            local anchorY, liveSurf, dtBelow
+            if _belowAnchor.mob ~= mob then
+                local initSurf = resolveGroundSurfaceY(tx, tz, mPos.Y, farmRp, 6, 140)
+                    or resolveGroundSurfaceY(mPos.X, mPos.Z, mPos.Y, farmRp, 6, 140)
+                if not initSurf then
+                    local myHrp = getHRP()
+                    if myHrp then
+                        initSurf = resolveGroundSurfaceY(myHrp.Position.X, myHrp.Position.Z, myHrp.Position.Y, farmRp, 6, 140)
+                    end
+                end
+                anchorY = initSurf
+                liveSurf = initSurf
+                dtBelow = 0.016
+            else
+                anchorY = _belowAnchor.surfaceY
+                local refY = anchorY or mPos.Y
+                liveSurf = resolveGroundSurfaceY(tx, tz, refY, farmRp, 8, 28)
+                    or resolveGroundSurfaceY(mPos.X, mPos.Z, refY, farmRp, 8, 28)
+                dtBelow = nowT - (_belowAnchor.lastAt or nowT)
+            end
+            local belowY, nextSurf = computeBelowUndergroundY(anchorY, liveSurf, mPos.Y, dist, dtBelow)
+            _belowAnchor.mob = mob
+            _belowAnchor.surfaceY = nextSurf
+            _belowAnchor.lastAt = nowT
+            standPos = Vector3.new(tx, belowY, tz)
         elseif posMode == "Stand Front" then
+            _belowAnchor.mob = nil; _belowAnchor.surfaceY = nil
             standPos = Vector3.new(mPos.X + flatLook.X * dist, bossRefY, mPos.Z + flatLook.Z * dist)
         else -- "Behind"
+            _belowAnchor.mob = nil; _belowAnchor.surfaceY = nil
             standPos = Vector3.new(mPos.X - flatLook.X * dist, bossRefY, mPos.Z - flatLook.Z * dist)
         end
 
@@ -769,6 +867,9 @@ do (function()
         CombatState.combatAimPos = nil
         CombatState._hoverLockCF = nil
         if keepPosition and prevHoldActive then return end
+        _belowAnchor.mob = nil
+        _belowAnchor.surfaceY = nil
+        _belowAnchor.lastAt = 0
         CombatState.holdCF = nil
         lastWrittenCF, lastWrittenRoot = nil, nil
         lastWriteInfo.at, lastWriteInfo.vel, lastWriteInfo.renderPos, lastWriteInfo.mode = nil, nil, nil, nil
