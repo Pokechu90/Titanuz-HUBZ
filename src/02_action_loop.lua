@@ -531,7 +531,7 @@ do (function()
         local now = os.clock()
         if (now - (CombatState.bossHopTriggeredAt or 0)) < 15 then return true end
         CombatState.bossHopTriggeredAt = now
-        clearCombatHold(true)
+        if type(ClientCtx.clearCombatHold) == "function" then ClientCtx.clearCombatHold(true) end
         local delaySec = tonumber(waitLootSec) or 0
         if delaySec > 0 then
             CombatState.currentTargetName = ("%s (hop in %.1fs)"):format(tostring(reasonLabel or "Boss cleared"), delaySec)

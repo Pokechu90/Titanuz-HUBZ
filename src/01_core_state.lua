@@ -543,6 +543,8 @@ local S = {
         autoPickSlot   = false,
         slotChoice     = "slot_1",      -- slot_1 .. slot_5 | Last Used
         autoDeploy     = true,
+        autoPickFaction = false,
+        factionChoice  = "Oath",        -- Oath | Outlaw
     },
     fish = {
         enabled        = false,

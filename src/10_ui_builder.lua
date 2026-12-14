@@ -1064,6 +1064,36 @@ do
                 end
             end,
         })
+
+        local tgAutoFaction = gbRight:AddToggle("AutoPickFaction", {
+            Text = "Auto Pick Faction", Default = S.session.autoPickFaction,
+            Tooltip = "Automatically chooses your Faction (Oath or Outlaw) when the Choose Your Side screen appears on join",
+            Callback = function(v)
+                S.session.autoPickFaction = v
+                if v and type(ClientCtx.tryAutoPickFaction) == "function" then
+                    task.spawn(ClientCtx.tryAutoPickFaction, false)
+                end
+            end,
+        })
+        ClientCtx.Toggles.AutoPickFaction = tgAutoFaction
+        local depAutoFaction = gbRight:AddDependencyBox()
+        depAutoFaction:SetupDependencies({ { tgAutoFaction, true } })
+        depAutoFaction:AddDropdown("FactionChoice", {
+            Text = "Faction", Default = S.session.factionChoice or "Oath",
+            Values = { "Oath", "Outlaw" },
+            Callback = function(v) S.session.factionChoice = v or "Oath" end,
+        })
+        depAutoFaction:AddButton({
+            Text = "Pick Faction Now",
+            Func = function()
+                if type(ClientCtx.tryAutoPickFaction) == "function" then
+                    task.spawn(function()
+                        local ok, status = ClientCtx.tryAutoPickFaction(true)
+                        notify("Auto Faction", ok and ("Done (" .. tostring(status) .. ")") or ("Skipped/Failed: " .. tostring(status)), 3)
+                    end)
+                end
+            end,
+        })
         gbRight:AddDivider()
         local customCode = "RELEASE"
         gbRight:AddInput("CodeInput", { Text = "Promo Code", Default = "RELEASE", Placeholder = "Enter code...", Finished = false, Callback = function(v) customCode = v end })

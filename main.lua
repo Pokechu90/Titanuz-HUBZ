@@ -543,6 +543,8 @@ local S = {
         autoPickSlot   = false,
         slotChoice     = "slot_1",      -- slot_1 .. slot_5 | Last Used
         autoDeploy     = true,
+        autoPickFaction = false,
+        factionChoice  = "Oath",        -- Oath | Outlaw
     },
     fish = {
         enabled        = false,
@@ -3339,7 +3341,7 @@ do (function()
         local now = os.clock()
         if (now - (CombatState.bossHopTriggeredAt or 0)) < 15 then return true end
         CombatState.bossHopTriggeredAt = now
-        clearCombatHold(true)
+        if type(ClientCtx.clearCombatHold) == "function" then ClientCtx.clearCombatHold(true) end
         local delaySec = tonumber(waitLootSec) or 0
         if delaySec > 0 then
             CombatState.currentTargetName = ("%s (hop in %.1fs)"):format(tostring(reasonLabel or "Boss cleared"), delaySec)
@@ -20366,9 +20368,47 @@ end
         return false, okRun and resB or tostring(resA)
     end
 
+    local lastFactionPickAt = 0
+    function ClientCtx.tryAutoPickFaction(forceRun)
+        if not isAliveEpoch() then return false, "unloaded" end
+        if not forceRun and not (S.session and S.session.autoPickFaction) then return false, "disabled" end
+        local now = os.clock()
+        if not forceRun and (now - lastFactionPickAt) < 1.5 then return false, "cooldown" end
+        local choice = tostring((S.session and S.session.factionChoice) or "Oath")
+        local sideKey = (choice:lower() == "outlaw") and "outlaw" or "oath"
+        local curSide = tostring(LocalPlayer:GetAttribute("FactionK1312bt") or ""):lower()
+        local pickAttr = LocalPlayer:GetAttribute("FactionPickK1312bt") == true
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        local pickGui = pg and pg:FindFirstChild("FactionPickK1312bt")
+        local pickGuiOpen = pickGui and pickGui:IsA("ScreenGui") and pickGui.Enabled == true
+        if not forceRun and not pickAttr and not pickGuiOpen then
+            if curSide ~= "" then return true, "already_picked" end
+            return false, "picker_not_open"
+        end
+        local rem = getAddonRemote("FactionK1312bt")
+        if not rem or not rem:IsA("RemoteEvent") then
+            return false, "remote_missing"
+        end
+        lastFactionPickAt = now
+        local ok = pcall(function() rem:FireServer("Pick", sideKey) end)
+        if ok then
+            notify("Auto Faction", ("Selected faction: %s."):format(sideKey == "outlaw" and "Outlaw" or "Oath"), 2.5)
+            return true, sideKey
+        end
+        return false, "fire_failed"
+    end
+
     spawnLoop("AutoSlotWatcher", function()
+        if S.session and S.session.autoPickFaction then
+            local pickAttr = LocalPlayer:GetAttribute("FactionPickK1312bt") == true
+            local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+            local pickGui = pg and pg:FindFirstChild("FactionPickK1312bt")
+            if pickAttr or (pickGui and pickGui:IsA("ScreenGui") and pickGui.Enabled == true) then
+                ClientCtx.tryAutoPickFaction(false)
+            end
+        end
         if autoSlotDoneThisBoot then
-            task.wait(2.0)
+            task.wait(1.0)
             return
         end
         if S.session and S.session.autoPickSlot and not ClientCtx.isCharacterDeployed() then
@@ -22073,6 +22113,36 @@ do
                     task.spawn(function()
                         local ok, status = ClientCtx.tryAutoPickSlot(true)
                         notify("Auto Slot", ok and ("Done (" .. tostring(status) .. ")") or ("Skipped/Failed: " .. tostring(status)), 3)
+                    end)
+                end
+            end,
+        })
+
+        local tgAutoFaction = gbRight:AddToggle("AutoPickFaction", {
+            Text = "Auto Pick Faction", Default = S.session.autoPickFaction,
+            Tooltip = "Automatically chooses your Faction (Oath or Outlaw) when the Choose Your Side screen appears on join",
+            Callback = function(v)
+                S.session.autoPickFaction = v
+                if v and type(ClientCtx.tryAutoPickFaction) == "function" then
+                    task.spawn(ClientCtx.tryAutoPickFaction, false)
+                end
+            end,
+        })
+        ClientCtx.Toggles.AutoPickFaction = tgAutoFaction
+        local depAutoFaction = gbRight:AddDependencyBox()
+        depAutoFaction:SetupDependencies({ { tgAutoFaction, true } })
+        depAutoFaction:AddDropdown("FactionChoice", {
+            Text = "Faction", Default = S.session.factionChoice or "Oath",
+            Values = { "Oath", "Outlaw" },
+            Callback = function(v) S.session.factionChoice = v or "Oath" end,
+        })
+        depAutoFaction:AddButton({
+            Text = "Pick Faction Now",
+            Func = function()
+                if type(ClientCtx.tryAutoPickFaction) == "function" then
+                    task.spawn(function()
+                        local ok, status = ClientCtx.tryAutoPickFaction(true)
+                        notify("Auto Faction", ok and ("Done (" .. tostring(status) .. ")") or ("Skipped/Failed: " .. tostring(status)), 3)
                     end)
                 end
             end,
