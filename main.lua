@@ -124,6 +124,19 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
+-- Recover character if a previous epoch left PlatformStand poisoned before unload
+do
+    local ch = LocalPlayer.Character
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    if hum and hum.PlatformStand then
+        pcall(function() hum.PlatformStand = false end)
+        pcall(function() hum.AutoRotate = true end)
+        if Enum and Enum.HumanoidStateType then
+            pcall(hum.ChangeState, hum, Enum.HumanoidStateType.GettingUp)
+        end
+    end
+end
+
 -- Clean orphaned ClientUI / Hub GUIs across gethui(), CoreGui & PlayerGui
 do
     local names = {
@@ -1335,11 +1348,10 @@ local function restoreSwimHumanoid(hum, state)
     for st, wasEnabled in pairs(state.states or {}) do
         pcall(hum.SetStateEnabled, hum, st, wasEnabled)
     end
-    pcall(function() hum.PlatformStand = state.platformBaseline end)
-    if state.autoRotateBaseline ~= nil then
-        pcall(function() hum.AutoRotate = state.autoRotateBaseline end)
-    end
-    if Enum and Enum.HumanoidStateType then
+    local keepPlatform = _physicsBaselines[hum] ~= nil and next(_physicsBaselines[hum].owners) ~= nil
+    pcall(function() hum.PlatformStand = keepPlatform end)
+    pcall(function() hum.AutoRotate = (state.autoRotateBaseline ~= false) end)
+    if not keepPlatform and Enum and Enum.HumanoidStateType then
         pcall(hum.ChangeState, hum, Enum.HumanoidStateType.GettingUp)
     end
 end
@@ -1349,18 +1361,26 @@ local function clearMovementOwners()
     if ClientCtx.MovementStatus then ClientCtx.MovementStatus.active=false; ClientCtx.MovementStatus.reason="CHARACTER_OR_UNLOAD" end
     _moveToken = _moveToken + 1
     _moveActive = false
-    for hum, state in pairs(_swimBaselines) do
-        restoreSwimHumanoid(hum, state)
-    end
-    for hum, state in pairs(_physicsBaselines) do
-        if hum.Parent then pcall(function() hum.PlatformStand = state.baseline end) end
-    end
-    for part, baseline in pairs(_noclipBaselines) do
-        if part.Parent then pcall(function() part.CanCollide = baseline end) end
-    end
+    local swimToRestore = _swimBaselines
+    local physToRestore = _physicsBaselines
+    local noclipToRestore = _noclipBaselines
     _swimOwners, _swimBaselines = {}, {}
     _physicsOwners, _physicsBaselines = {}, {}
     _noclipOwners, _noclipBaselines = {}, {}
+    for hum, state in pairs(swimToRestore) do
+        restoreSwimHumanoid(hum, state)
+    end
+    for hum in pairs(physToRestore) do
+        if hum.Parent then
+            pcall(function() hum.PlatformStand = false end)
+            if Enum and Enum.HumanoidStateType then
+                pcall(hum.ChangeState, hum, Enum.HumanoidStateType.GettingUp)
+            end
+        end
+    end
+    for part, baseline in pairs(noclipToRestore) do
+        if part.Parent then pcall(function() part.CanCollide = baseline end) end
+    end
     disconnectNoclipPartConns()
 end
 
@@ -1381,8 +1401,13 @@ local function releasePhysicsOwner(owner)
     if not state then return end
     state.owners[owner] = nil
     if next(state.owners) == nil then
-        if hum.Parent then hum.PlatformStand = state.baseline end
         _physicsBaselines[hum] = nil
+        if hum.Parent then
+            pcall(function() hum.PlatformStand = false end)
+            if not _swimBaselines[hum] and Enum and Enum.HumanoidStateType then
+                pcall(hum.ChangeState, hum, Enum.HumanoidStateType.GettingUp)
+            end
+        end
     elseif hum.Parent then
         hum.PlatformStand = true
     end
@@ -1430,8 +1455,8 @@ local function setSwimHold(owner, on)
                 savedStates[Enum.HumanoidStateType.Swimming] = (okS and enS ~= nil) and enS or true
             end
             state = {
-                platformBaseline = hum.PlatformStand,
-                autoRotateBaseline = hum.AutoRotate,
+                platformBaseline = false,
+                autoRotateBaseline = true,
                 states = savedStates,
                 owners = {},
             }
@@ -1468,7 +1493,7 @@ local function setPhysicsHold(owner, on)
         releasePhysicsOwner(owner)
         local state = _physicsBaselines[hum]
         if not state then
-            state = { baseline = hum.PlatformStand, owners = {} }
+            state = { baseline = false, owners = {} }
             _physicsBaselines[hum] = state
         end
         state.owners[owner] = true
