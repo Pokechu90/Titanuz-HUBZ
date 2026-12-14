@@ -345,6 +345,26 @@ do
                 end,
             })
         end
+        local tgBossHop = depBoss:AddToggle("FarmBossAutoHop", {
+            Text = "Auto Hop on Boss Kill", Default = S.farm.bossAutoHop,
+            Tooltip = "Hops to a fresh server after killing your selected boss(es). Enable Auto Re-Execute + Auto Pick Slot (Player tab) and Config Autoload (Settings tab) for hands-free looping.",
+            Callback = function(v)
+                S.farm.bossAutoHop = v
+                if type(ClientCtx.resetBossRotation) == "function" then ClientCtx.resetBossRotation() end
+            end,
+        })
+        local depBossHop = depBoss:AddDependencyBox()
+        depBossHop:SetupDependencies({ { tgBossHop, true } })
+        depBossHop:AddToggle("FarmBossAutoHopEmpty", {
+            Text = "Hop if Boss Not Spawned", Default = S.farm.bossAutoHopEmpty ~= false,
+            Tooltip = "Also hop to a fresh server if your selected boss(es) are already dead when you arrive.",
+            Callback = function(v) S.farm.bossAutoHopEmpty = v end,
+        })
+        depBossHop:AddSlider("FarmBossAutoHopDelay", {
+            Text = "Loot Delay Before Hop", Default = S.farm.bossAutoHopDelay or 2.5, Min = 0.5, Max = 8.0, Rounding = 1, Suffix = " s",
+            Tooltip = "Seconds to wait after boss dies before hopping so drops can be collected.",
+            Callback = function(v) S.farm.bossAutoHopDelay = v end,
+        })
 
         gbLeft:AddDropdown("FarmPosMode", {
             Text = "Position", Default = (S.farm.posMode == "Above") and "Below" or S.farm.posMode,

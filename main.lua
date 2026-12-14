@@ -431,6 +431,9 @@ local S = {
         bossPrio2      = "None",
         bossPrio3      = "None",
         bossPrio4      = "None",
+        bossAutoHop    = false,
+        bossAutoHopEmpty = true,
+        bossAutoHopDelay = 2.5,
         prioritizeXmasMobs = false,
         autoSpiderUnleash = true,
     },
@@ -3315,8 +3318,41 @@ do (function()
         CombatState.bossRotationTarget = nil
         CombatState.bossRouteIdx = 0
         CombatState.bossVisitedAt = {}
+        CombatState.bossHopCleared = {}
+        CombatState.bossHopTriggeredAt = 0
         CombatState.lastActiveBossModel = nil
         CombatState.lastActiveBossEntry = nil
+    end
+
+    local function allReachableBossesCleared(reachable, clearedMap)
+        if type(reachable) ~= "table" or #reachable == 0 or type(clearedMap) ~= "table" then return false end
+        for _, item in ipairs(reachable) do
+            if not clearedMap[item.boss.name] then
+                return false
+            end
+        end
+        return true
+    end
+
+    local function triggerBossAutoHop(reasonLabel, waitLootSec)
+        if type(ClientCtx.hopServer) ~= "function" then return false end
+        local now = os.clock()
+        if (now - (CombatState.bossHopTriggeredAt or 0)) < 15 then return true end
+        CombatState.bossHopTriggeredAt = now
+        clearCombatHold(true)
+        local delaySec = tonumber(waitLootSec) or 0
+        if delaySec > 0 then
+            CombatState.currentTargetName = ("%s (hop in %.1fs)"):format(tostring(reasonLabel or "Boss cleared"), delaySec)
+            task.wait(delaySec)
+            if not isAliveEpoch() or not S.farm.enabled or not S.farm.bossAutoHop then
+                CombatState.bossHopTriggeredAt = 0
+                return false
+            end
+        end
+        CombatState.currentTargetName = tostring(reasonLabel or "Boss cleared") .. " -> Hopping..."
+        ClientCtx.hopServer(true)
+        task.wait(2.0)
+        return true
     end
 
     -- Target Scorer
@@ -5236,10 +5272,19 @@ do (function()
             if clearedEntry then
                 CombatState.bossVisitedAt = CombatState.bossVisitedAt or {}
                 CombatState.bossVisitedAt[clearedEntry.name] = os.clock()
+                CombatState.bossHopCleared = CombatState.bossHopCleared or {}
+                CombatState.bossHopCleared[clearedEntry.name] = true
+                local hrpDone = getHRP()
+                local inRiftDone = hrpDone and hrpDone.Position and hrpDone.Position.Z > 15000 or false
+                local reachableDone = getReachableBosses(inRiftDone)
+                if S.farm.bossAutoHop == true and not inRiftDone
+                    and (#reachableDone <= 1 or allReachableBossesCleared(reachableDone, CombatState.bossHopCleared)) then
+                    local lootDelay = math.clamp(tonumber(S.farm.bossAutoHopDelay) or 2.5, 0.5, 8.0)
+                    if triggerBossAutoHop(clearedEntry.name .. " killed", lootDelay) then
+                        return
+                    end
+                end
                 if tostring(S.farm.bossOrder or "Priority") == "Rotation" and CombatState.bossRotationTarget == clearedEntry then
-                    local hrpDone = getHRP()
-                    local inRiftDone = hrpDone and hrpDone.Position and hrpDone.Position.Z > 15000 or false
-                    local reachableDone = getReachableBosses(inRiftDone)
                     if #reachableDone > 1 then
                         advanceBossRotation(reachableDone, clearedEntry)
                     end
@@ -5407,8 +5452,21 @@ do (function()
                         CombatState.currentTargetName = "No boss spawn data"
                         task.wait(0.5)
                     elseif routeDist <= 35 and #reachable == 1 then
-                        CombatState.currentTargetName = "Waiting respawn -> " .. tostring(routeBoss.name)
-                        task.wait(0.5)
+                        if S.farm.mode == "Bosses Only" and S.farm.bossAutoHop == true and S.farm.bossAutoHopEmpty == true and not inSnowRift then
+                            local streamWaitEnd = os.clock() + 1.0
+                            local spotted = nil
+                            while os.clock() < streamWaitEnd and isAliveEpoch() and isAnyFarmActive() do
+                                spotted = pickFarmTarget()
+                                if spotted then break end
+                                task.wait(0.15)
+                            end
+                            if not spotted then
+                                triggerBossAutoHop(tostring(routeBoss.name) .. " not spawned", 0.3)
+                            end
+                        else
+                            CombatState.currentTargetName = "Waiting respawn -> " .. tostring(routeBoss.name)
+                            task.wait(0.5)
+                        end
                     else
                         local labelPrefix = (bossOrder == "Rotation")
                             and ("Rotating (%d/%d) -> "):format(CombatState.bossRotationIdx or 1, #reachable)
@@ -5429,7 +5487,8 @@ do (function()
                         end or nil)
                         CombatState.approachActive = false
                         -- Allow StreamingEnabled a short window to stream the boss model in before marking empty
-                        local streamWaitEnd = os.clock() + 0.6
+                        local streamWait = (S.farm.bossAutoHop == true) and 1.1 or 0.6
+                        local streamWaitEnd = os.clock() + streamWait
                         local spotted = nil
                         while os.clock() < streamWaitEnd and isAliveEpoch() and isAnyFarmActive() do
                             spotted = pickFarmTarget()
@@ -5438,7 +5497,12 @@ do (function()
                         end
                         if not spotted then
                             CombatState.bossVisitedAt[routeBoss.name] = os.clock()
-                            if bossOrder == "Rotation" and #reachable > 1 then
+                            CombatState.bossHopCleared = CombatState.bossHopCleared or {}
+                            CombatState.bossHopCleared[routeBoss.name] = true
+                            if S.farm.mode == "Bosses Only" and S.farm.bossAutoHop == true and S.farm.bossAutoHopEmpty == true and not inSnowRift
+                                and allReachableBossesCleared(reachable, CombatState.bossHopCleared) then
+                                triggerBossAutoHop("All selected bosses empty", 0.3)
+                            elseif bossOrder == "Rotation" and #reachable > 1 then
                                 advanceBossRotation(reachable, routeBoss)
                             end
                         end
@@ -20001,13 +20065,47 @@ end
 ]]):format(file, file)
     end
 
-    function ClientCtx.queueReexecOnTeleport()
-        if not (S.session and S.session.autoReexec) then return false end
+    function ClientCtx.queueReexecOnTeleport(forceQueue)
+        if not forceQueue and not (S.session and S.session.autoReexec) then return false end
         if type(queueOnTeleportFn) ~= "function" then return false end
         if reconnectQueued then return true end
         local ok = pcall(queueOnTeleportFn, buildReexecPayload())
         if ok then reconnectQueued = true end
         return ok
+    end
+
+    local VISITED_JOBS_FILE = "FluffyHub/visited_jobs.json"
+    local VISITED_JOB_TTL = 720 -- 12 minutes
+    local function loadVisitedJobs()
+        local map = {}
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(VISITED_JOBS_FILE) then
+            local okR, raw = pcall(readfile, VISITED_JOBS_FILE)
+            if okR and type(raw) == "string" and #raw > 0 then
+                local okJ, tbl = pcall(HttpService.JSONDecode, HttpService, raw)
+                if okJ and type(tbl) == "table" then
+                    local nowT = os.time()
+                    for jid, ts in pairs(tbl) do
+                        if type(jid) == "string" and type(ts) == "number" and (nowT - ts) < VISITED_JOB_TTL then
+                            map[jid] = ts
+                        end
+                    end
+                end
+            end
+        end
+        return map
+    end
+    local function recordVisitedJob(jobId)
+        if type(jobId) ~= "string" or jobId == "" then return end
+        if type(writefile) ~= "function" then return end
+        if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder("FluffyHub") then
+            pcall(makefolder, "FluffyHub")
+        end
+        local map = loadVisitedJobs()
+        map[jobId] = os.time()
+        local okE, encoded = pcall(HttpService.JSONEncode, HttpService, map)
+        if okE and type(encoded) == "string" then
+            pcall(writefile, VISITED_JOBS_FILE, encoded)
+        end
     end
 
     function ClientCtx.rejoinServer()
@@ -20018,11 +20116,14 @@ end
         end)
     end
 
-    function ClientCtx.hopServer()
-        ClientCtx.queueReexecOnTeleport()
-        notify("Server Hop", "Searching for an open public server...", 3.5)
+    function ClientCtx.hopServer(forceQueue)
+        ClientCtx.queueReexecOnTeleport(forceQueue == true)
+        recordVisitedJob(game.JobId)
+        notify("Server Hop", "Searching for a fresh public server...", 3.5)
         local th = task.spawn(function()
             if not isAliveEpoch() then return end
+            local visited = loadVisitedJobs()
+            visited[game.JobId] = os.time()
             local ok, raw = pcall(function()
                 return game:HttpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId))
             end)
@@ -20030,17 +20131,23 @@ end
             if ok and type(raw) == "string" then
                 local okJ, data = pcall(HttpService.JSONDecode, HttpService, raw)
                 if okJ and type(data) == "table" and type(data.data) == "table" then
-                    local candidates = {}
+                    local fresh, fallback = {}, {}
                     for _, srv in ipairs(data.data) do
                         if type(srv) == "table" and srv.id and srv.id ~= game.JobId then
                             if (tonumber(srv.playing) or 0) < (tonumber(srv.maxPlayers) or 999) then
-                                table.insert(candidates, srv.id)
+                                if not visited[srv.id] then
+                                    table.insert(fresh, srv.id)
+                                else
+                                    table.insert(fallback, srv.id)
+                                end
                             end
                         end
                     end
-                    if #candidates > 0 then
-                        local pick = candidates[math.random(1, #candidates)]
-                        notify("Server Hop", ("Joining a new server (%d available)..."):format(#candidates), 3)
+                    local pool = (#fresh > 0) and fresh or fallback
+                    if #pool > 0 then
+                        local pick = pool[math.random(1, #pool)]
+                        recordVisitedJob(pick)
+                        notify("Server Hop", ("Joining a %s server (%d available)..."):format((#fresh > 0) and "fresh" or "public", #pool), 3)
                         pcall(function()
                             TeleportService:TeleportToPlaceInstance(game.PlaceId, pick, LocalPlayer)
                         end)
@@ -21251,6 +21358,26 @@ do
                 end,
             })
         end
+        local tgBossHop = depBoss:AddToggle("FarmBossAutoHop", {
+            Text = "Auto Hop on Boss Kill", Default = S.farm.bossAutoHop,
+            Tooltip = "Hops to a fresh server after killing your selected boss(es). Enable Auto Re-Execute + Auto Pick Slot (Player tab) and Config Autoload (Settings tab) for hands-free looping.",
+            Callback = function(v)
+                S.farm.bossAutoHop = v
+                if type(ClientCtx.resetBossRotation) == "function" then ClientCtx.resetBossRotation() end
+            end,
+        })
+        local depBossHop = depBoss:AddDependencyBox()
+        depBossHop:SetupDependencies({ { tgBossHop, true } })
+        depBossHop:AddToggle("FarmBossAutoHopEmpty", {
+            Text = "Hop if Boss Not Spawned", Default = S.farm.bossAutoHopEmpty ~= false,
+            Tooltip = "Also hop to a fresh server if your selected boss(es) are already dead when you arrive.",
+            Callback = function(v) S.farm.bossAutoHopEmpty = v end,
+        })
+        depBossHop:AddSlider("FarmBossAutoHopDelay", {
+            Text = "Loot Delay Before Hop", Default = S.farm.bossAutoHopDelay or 2.5, Min = 0.5, Max = 8.0, Rounding = 1, Suffix = " s",
+            Tooltip = "Seconds to wait after boss dies before hopping so drops can be collected.",
+            Callback = function(v) S.farm.bossAutoHopDelay = v end,
+        })
 
         gbLeft:AddDropdown("FarmPosMode", {
             Text = "Position", Default = (S.farm.posMode == "Above") and "Below" or S.farm.posMode,

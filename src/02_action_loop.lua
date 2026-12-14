@@ -510,8 +510,41 @@ do (function()
         CombatState.bossRotationTarget = nil
         CombatState.bossRouteIdx = 0
         CombatState.bossVisitedAt = {}
+        CombatState.bossHopCleared = {}
+        CombatState.bossHopTriggeredAt = 0
         CombatState.lastActiveBossModel = nil
         CombatState.lastActiveBossEntry = nil
+    end
+
+    local function allReachableBossesCleared(reachable, clearedMap)
+        if type(reachable) ~= "table" or #reachable == 0 or type(clearedMap) ~= "table" then return false end
+        for _, item in ipairs(reachable) do
+            if not clearedMap[item.boss.name] then
+                return false
+            end
+        end
+        return true
+    end
+
+    local function triggerBossAutoHop(reasonLabel, waitLootSec)
+        if type(ClientCtx.hopServer) ~= "function" then return false end
+        local now = os.clock()
+        if (now - (CombatState.bossHopTriggeredAt or 0)) < 15 then return true end
+        CombatState.bossHopTriggeredAt = now
+        clearCombatHold(true)
+        local delaySec = tonumber(waitLootSec) or 0
+        if delaySec > 0 then
+            CombatState.currentTargetName = ("%s (hop in %.1fs)"):format(tostring(reasonLabel or "Boss cleared"), delaySec)
+            task.wait(delaySec)
+            if not isAliveEpoch() or not S.farm.enabled or not S.farm.bossAutoHop then
+                CombatState.bossHopTriggeredAt = 0
+                return false
+            end
+        end
+        CombatState.currentTargetName = tostring(reasonLabel or "Boss cleared") .. " -> Hopping..."
+        ClientCtx.hopServer(true)
+        task.wait(2.0)
+        return true
     end
 
     -- Target Scorer
@@ -2431,10 +2464,19 @@ do (function()
             if clearedEntry then
                 CombatState.bossVisitedAt = CombatState.bossVisitedAt or {}
                 CombatState.bossVisitedAt[clearedEntry.name] = os.clock()
+                CombatState.bossHopCleared = CombatState.bossHopCleared or {}
+                CombatState.bossHopCleared[clearedEntry.name] = true
+                local hrpDone = getHRP()
+                local inRiftDone = hrpDone and hrpDone.Position and hrpDone.Position.Z > 15000 or false
+                local reachableDone = getReachableBosses(inRiftDone)
+                if S.farm.bossAutoHop == true and not inRiftDone
+                    and (#reachableDone <= 1 or allReachableBossesCleared(reachableDone, CombatState.bossHopCleared)) then
+                    local lootDelay = math.clamp(tonumber(S.farm.bossAutoHopDelay) or 2.5, 0.5, 8.0)
+                    if triggerBossAutoHop(clearedEntry.name .. " killed", lootDelay) then
+                        return
+                    end
+                end
                 if tostring(S.farm.bossOrder or "Priority") == "Rotation" and CombatState.bossRotationTarget == clearedEntry then
-                    local hrpDone = getHRP()
-                    local inRiftDone = hrpDone and hrpDone.Position and hrpDone.Position.Z > 15000 or false
-                    local reachableDone = getReachableBosses(inRiftDone)
                     if #reachableDone > 1 then
                         advanceBossRotation(reachableDone, clearedEntry)
                     end
@@ -2602,8 +2644,21 @@ do (function()
                         CombatState.currentTargetName = "No boss spawn data"
                         task.wait(0.5)
                     elseif routeDist <= 35 and #reachable == 1 then
-                        CombatState.currentTargetName = "Waiting respawn -> " .. tostring(routeBoss.name)
-                        task.wait(0.5)
+                        if S.farm.mode == "Bosses Only" and S.farm.bossAutoHop == true and S.farm.bossAutoHopEmpty == true and not inSnowRift then
+                            local streamWaitEnd = os.clock() + 1.0
+                            local spotted = nil
+                            while os.clock() < streamWaitEnd and isAliveEpoch() and isAnyFarmActive() do
+                                spotted = pickFarmTarget()
+                                if spotted then break end
+                                task.wait(0.15)
+                            end
+                            if not spotted then
+                                triggerBossAutoHop(tostring(routeBoss.name) .. " not spawned", 0.3)
+                            end
+                        else
+                            CombatState.currentTargetName = "Waiting respawn -> " .. tostring(routeBoss.name)
+                            task.wait(0.5)
+                        end
                     else
                         local labelPrefix = (bossOrder == "Rotation")
                             and ("Rotating (%d/%d) -> "):format(CombatState.bossRotationIdx or 1, #reachable)
@@ -2624,7 +2679,8 @@ do (function()
                         end or nil)
                         CombatState.approachActive = false
                         -- Allow StreamingEnabled a short window to stream the boss model in before marking empty
-                        local streamWaitEnd = os.clock() + 0.6
+                        local streamWait = (S.farm.bossAutoHop == true) and 1.1 or 0.6
+                        local streamWaitEnd = os.clock() + streamWait
                         local spotted = nil
                         while os.clock() < streamWaitEnd and isAliveEpoch() and isAnyFarmActive() do
                             spotted = pickFarmTarget()
@@ -2633,7 +2689,12 @@ do (function()
                         end
                         if not spotted then
                             CombatState.bossVisitedAt[routeBoss.name] = os.clock()
-                            if bossOrder == "Rotation" and #reachable > 1 then
+                            CombatState.bossHopCleared = CombatState.bossHopCleared or {}
+                            CombatState.bossHopCleared[routeBoss.name] = true
+                            if S.farm.mode == "Bosses Only" and S.farm.bossAutoHop == true and S.farm.bossAutoHopEmpty == true and not inSnowRift
+                                and allReachableBossesCleared(reachable, CombatState.bossHopCleared) then
+                                triggerBossAutoHop("All selected bosses empty", 0.3)
+                            elseif bossOrder == "Rotation" and #reachable > 1 then
                                 advanceBossRotation(reachable, routeBoss)
                             end
                         end

@@ -82,13 +82,47 @@ end
 ]]):format(file, file)
     end
 
-    function ClientCtx.queueReexecOnTeleport()
-        if not (S.session and S.session.autoReexec) then return false end
+    function ClientCtx.queueReexecOnTeleport(forceQueue)
+        if not forceQueue and not (S.session and S.session.autoReexec) then return false end
         if type(queueOnTeleportFn) ~= "function" then return false end
         if reconnectQueued then return true end
         local ok = pcall(queueOnTeleportFn, buildReexecPayload())
         if ok then reconnectQueued = true end
         return ok
+    end
+
+    local VISITED_JOBS_FILE = "FluffyHub/visited_jobs.json"
+    local VISITED_JOB_TTL = 720 -- 12 minutes
+    local function loadVisitedJobs()
+        local map = {}
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(VISITED_JOBS_FILE) then
+            local okR, raw = pcall(readfile, VISITED_JOBS_FILE)
+            if okR and type(raw) == "string" and #raw > 0 then
+                local okJ, tbl = pcall(HttpService.JSONDecode, HttpService, raw)
+                if okJ and type(tbl) == "table" then
+                    local nowT = os.time()
+                    for jid, ts in pairs(tbl) do
+                        if type(jid) == "string" and type(ts) == "number" and (nowT - ts) < VISITED_JOB_TTL then
+                            map[jid] = ts
+                        end
+                    end
+                end
+            end
+        end
+        return map
+    end
+    local function recordVisitedJob(jobId)
+        if type(jobId) ~= "string" or jobId == "" then return end
+        if type(writefile) ~= "function" then return end
+        if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder("FluffyHub") then
+            pcall(makefolder, "FluffyHub")
+        end
+        local map = loadVisitedJobs()
+        map[jobId] = os.time()
+        local okE, encoded = pcall(HttpService.JSONEncode, HttpService, map)
+        if okE and type(encoded) == "string" then
+            pcall(writefile, VISITED_JOBS_FILE, encoded)
+        end
     end
 
     function ClientCtx.rejoinServer()
@@ -99,11 +133,14 @@ end
         end)
     end
 
-    function ClientCtx.hopServer()
-        ClientCtx.queueReexecOnTeleport()
-        notify("Server Hop", "Searching for an open public server...", 3.5)
+    function ClientCtx.hopServer(forceQueue)
+        ClientCtx.queueReexecOnTeleport(forceQueue == true)
+        recordVisitedJob(game.JobId)
+        notify("Server Hop", "Searching for a fresh public server...", 3.5)
         local th = task.spawn(function()
             if not isAliveEpoch() then return end
+            local visited = loadVisitedJobs()
+            visited[game.JobId] = os.time()
             local ok, raw = pcall(function()
                 return game:HttpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId))
             end)
@@ -111,17 +148,23 @@ end
             if ok and type(raw) == "string" then
                 local okJ, data = pcall(HttpService.JSONDecode, HttpService, raw)
                 if okJ and type(data) == "table" and type(data.data) == "table" then
-                    local candidates = {}
+                    local fresh, fallback = {}, {}
                     for _, srv in ipairs(data.data) do
                         if type(srv) == "table" and srv.id and srv.id ~= game.JobId then
                             if (tonumber(srv.playing) or 0) < (tonumber(srv.maxPlayers) or 999) then
-                                table.insert(candidates, srv.id)
+                                if not visited[srv.id] then
+                                    table.insert(fresh, srv.id)
+                                else
+                                    table.insert(fallback, srv.id)
+                                end
                             end
                         end
                     end
-                    if #candidates > 0 then
-                        local pick = candidates[math.random(1, #candidates)]
-                        notify("Server Hop", ("Joining a new server (%d available)..."):format(#candidates), 3)
+                    local pool = (#fresh > 0) and fresh or fallback
+                    if #pool > 0 then
+                        local pick = pool[math.random(1, #pool)]
+                        recordVisitedJob(pick)
+                        notify("Server Hop", ("Joining a %s server (%d available)..."):format((#fresh > 0) and "fresh" or "public", #pool), 3)
                         pcall(function()
                             TeleportService:TeleportToPlaceInstance(game.PlaceId, pick, LocalPlayer)
                         end)
