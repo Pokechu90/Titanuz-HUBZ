@@ -447,6 +447,12 @@ do (function()
     -- For grounded/Behind modes, clamp against walls behind the mob and snap Y to real ground
     -- so the character doesn't float over slopes or clip into cliffs/walls during combat.
     local _farmRayParams = nil
+    local FARM_RAY_EXCLUDE_FOLDERS = {
+        "Mobs", "Characters", "Visuals", "Interactive", "Spawners",
+        "_BossFx", "_GoblinBossProps", "_SpiderAmbushFx",
+        "EldforgeAddonsSummons", "EldforgeAddonsSummonProxies",
+        "EldforgeAddonsFX", "EldforgeAddonsProps", "EldforgeAddonsThrown",
+    }
     local function getFarmRayParams(mob)
         if not (Workspace and type(Workspace.Raycast) == "function" and RaycastParams) then
             return nil
@@ -464,10 +470,46 @@ do (function()
         if mob then excl[#excl + 1] = mob end
         local myChar = getChar()
         if myChar then excl[#excl + 1] = myChar end
-        local mobsFolder = Workspace:FindFirstChild("Mobs")
-        if mobsFolder then excl[#excl + 1] = mobsFolder end
+        for _, folderName in ipairs(FARM_RAY_EXCLUDE_FOLDERS) do
+            local folder = Workspace:FindFirstChild(folderName)
+            if folder then excl[#excl + 1] = folder end
+        end
         rp.FilterDescendantsInstances = excl
         return rp
+    end
+
+    local function getStandingClearance()
+        local hum = getHum()
+        local root = getHRP()
+        if hum and root then
+            local isR6 = Enum and Enum.HumanoidRigType and hum.RigType == Enum.HumanoidRigType.R6
+            if isR6 and (hum.HipHeight or 0) <= 0.05 then
+                return math.clamp(root.Size.Y * 0.5 + 2.0, 2.5, 4.0)
+            end
+            return math.clamp((hum.HipHeight or 2) + root.Size.Y * 0.5, 2.5, 5.0)
+        end
+        return 3.0
+    end
+
+    -- Resolve real floor standing Y at (x, z) from refY without hitting cave ceilings
+    -- and without rejecting tall/mounted/airborne bosses whose HRP is >8 studs off the floor.
+    local function resolveGroundStandingY(x, z, refY, rp, maxUp, maxDown)
+        if not rp then return nil end
+        local clearance = getStandingClearance()
+        local upLimit = tonumber(maxUp) or 7
+        local downLimit = tonumber(maxDown) or 120
+        for _, lift in ipairs({ 4.5, 11.0 }) do
+            local originY = refY + lift
+            local gHit = Workspace:Raycast(Vector3.new(x, originY, z), Vector3.new(0, -(downLimit + lift), 0), rp)
+            if gHit and (not gHit.Normal or gHit.Normal.Y >= 0.45)
+                and (not Enum or not Enum.Material or gHit.Material ~= Enum.Material.Water) then
+                local gy = gHit.Position.Y + clearance
+                if gy <= refY + upLimit then
+                    return gy
+                end
+            end
+        end
+        return nil
     end
 
     local function hasRangedLOS(fromPos, targetPos, mob)
@@ -521,9 +563,9 @@ do (function()
         local eqUid = getEquippedToolInfo() or LocalPlayer:GetAttribute("EqWeapon")
         local wCat = ClientCtx.getWeaponCategory(eqUid)
         local isBow = (wCat == "Bow")
-        local posMode = S.farm.posMode
+        local posMode = (S.farm.posMode == "Above") and "Below" or S.farm.posMode
         if ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement()
-            and (posMode == "Above" or posMode == "Below") then posMode = "Behind" end
+            and posMode == "Below" then posMode = "Behind" end
         if posMode == "Kiting" then
             if isBow and S.farm.bowLongShot then
                 dist = math.max(dist, 44)
@@ -535,6 +577,13 @@ do (function()
         elseif isBow and S.farm.bowLongShot then
             dist = math.max(dist, 44)
         end
+        local farmRp = getFarmRayParams(mob)
+        -- Find the real floor underneath the boss so giant/mounted/leaping bosses (e.g. Goblin Warlord,
+        -- Werebear, Colossus, Beastforge Titan, Dragon) anchor ground combat to the arena floor, not mid-air HRP.
+        local bossFloorY = (posMode ~= "Below")
+            and resolveGroundStandingY(mPos.X, mPos.Z, mPos.Y, farmRp, 6, 120) or nil
+        local bossRefY = bossFloorY or mPos.Y
+
         local standPos
         if posMode == "Kiting" then
             -- Dedicated Kiting mode: hold standoff band anchored to server MobHome leash
@@ -544,7 +593,7 @@ do (function()
             local homePos = (typeof(rawHome) == "Vector3") and rawHome or mPos
             local away = myHrp and Vector3.new(myHrp.Position.X - mPos.X, 0, myHrp.Position.Z - mPos.Z) or nil
             local curHorizDist = away and away.Magnitude or 0
-            local curVertDiff = myHrp and math.abs(myHrp.Position.Y - mPos.Y) or 0
+            local curVertDiff = myHrp and math.abs(myHrp.Position.Y - bossRefY) or 0
             local minHold = math.max(dist - 4, isBow and (S.farm.bowLongShot and 42 or 12) or 10)
             local maxHold = dist + 10
             local maxLeash = math.max(dist + 8, 34)
@@ -569,12 +618,10 @@ do (function()
                     candidates[#candidates + 1] = Vector3.new(baseDir.X * c - baseDir.Z * s, 0, baseDir.X * s + baseDir.Z * c)
                 end
 
-                local kiteRp = getFarmRayParams(mob)
-                local rayOrigin = Vector3.new(mPos.X, mPos.Y + 1.5, mPos.Z)
-                local hum = getHum()
-                local clearance = (hum and myHrp) and math.clamp((hum.HipHeight or 2) + myHrp.Size.Y * 0.5, 2.5, 5) or 3
+                local kiteRp = farmRp
+                local rayOrigin = Vector3.new(mPos.X, bossRefY + 1.5, mPos.Z)
 
-                local bestPos, bestScore = mPos + baseDir * dist, math.huge
+                local bestPos, bestScore = Vector3.new(mPos.X + baseDir.X * dist, bossRefY, mPos.Z + baseDir.Z * dist), math.huge
                 local function evaluateRing(ringDist)
                     for _, cDir in ipairs(candidates) do
                         local cand = mPos + cDir * ringDist
@@ -583,19 +630,19 @@ do (function()
                         -- Strongly penalize any spot outside the MobHome leash radius; prefer keeping near home
                         local leashPenalty = (dHome > maxLeash) and ((dHome - maxLeash) * 12 + 200) or (dHome * 0.65)
                         local wallPenalty = 0
-                        local candY = mPos.Y
+                        local candY = bossRefY
                         if kiteRp then
                             local wHit = Workspace:Raycast(rayOrigin, cDir * (ringDist + 1.5), kiteRp)
                             if wHit then
                                 wallPenalty = 180 + math.max(0, ringDist - wHit.Distance) * 10
                             end
-                            -- Ground check: keep candidate on walkable ground AND reject cliff drop-offs (>6.5 st Y diff)
-                            local gHit = Workspace:Raycast(Vector3.new(cand.X, mPos.Y + 14, cand.Z), Vector3.new(0, -34, 0), kiteRp)
-                            if not gHit or (gHit.Normal and gHit.Normal.Y < 0.45) then
+                            -- Ground check: keep candidate on walkable ground AND reject cliff drop-offs (>6.5 st Y diff from boss floor)
+                            local gY = resolveGroundStandingY(cand.X, cand.Z, bossRefY, kiteRp, 7, 120)
+                            if not gY then
                                 wallPenalty = wallPenalty + 160
                             else
-                                candY = gHit.Position.Y + clearance
-                                local elevDiff = math.abs(candY - mPos.Y)
+                                candY = gY
+                                local elevDiff = math.abs(candY - bossRefY)
                                 if elevDiff > 6.5 then
                                     wallPenalty = wallPenalty + 170 + (elevDiff - 6.5) * 12
                                 else
@@ -624,38 +671,22 @@ do (function()
                 end
                 standPos = bestPos
             end
-        elseif posMode == "Above" then
-            -- Tiny horizontal offset keeps lookAt upright & prevents straight-down singularity
-            standPos = mPos - flatLook * 2.5 + Vector3.new(0, dist, 0)
         elseif posMode == "Below" then
-            standPos = mPos - flatLook * 2.0 - Vector3.new(0, dist, 0)
+            -- Slight horizontal offset avoids vertical lookAt singularity while staying in melee/ranged reach
+            standPos = mPos - flatLook * 1.6 - Vector3.new(0, dist, 0)
         elseif posMode == "Stand Front" then
-            standPos = mPos + flatLook * dist
+            standPos = Vector3.new(mPos.X + flatLook.X * dist, bossRefY, mPos.Z + flatLook.Z * dist)
         else -- "Behind"
-            standPos = mPos - flatLook * dist
+            standPos = Vector3.new(mPos.X - flatLook.X * dist, bossRefY, mPos.Z - flatLook.Z * dist)
         end
 
-        -- For Behind / Stand Front, keep standPos out of walls and snapped to real ground
-        if (posMode ~= "Above" and posMode ~= "Below") and Workspace and type(Workspace.Raycast) == "function" and RaycastParams then
-            local rp = _farmRayParams
-            if not rp then
-                rp = RaycastParams.new()
-                rp.FilterType = Enum.RaycastFilterType.Exclude
-                rp.RespectCanCollide = true
-                rp.IgnoreWater = true
-                _farmRayParams = rp
-            end
-            rp.IgnoreWater = true
-            local excl = { mob }
-            local myChar = getChar()
-            if myChar then excl[#excl + 1] = myChar end
-            rp.FilterDescendantsInstances = excl
-
-            -- 1. Wall clearance check from mob center toward standPos
+        -- For Behind / Stand Front / Kiting, keep standPos out of walls and ALWAYS snapped to real ground
+        if posMode ~= "Below" and farmRp then
+            -- 1. Wall clearance check at grounded player chest height from boss toward standPos
             local horizOffset = Vector3.new(standPos.X - mPos.X, 0, standPos.Z - mPos.Z)
             if horizOffset.Magnitude > 0.5 then
-                local rayStart = Vector3.new(mPos.X, mPos.Y + 1.5, mPos.Z)
-                local wallHit = Workspace:Raycast(rayStart, horizOffset, rp)
+                local rayStart = Vector3.new(mPos.X, bossRefY + 1.5, mPos.Z)
+                local wallHit = Workspace:Raycast(rayStart, horizOffset, farmRp)
                 if wallHit then
                     local safeDist = math.max(2.2, wallHit.Distance - 1.6)
                     local dirH = horizOffset.Unit
@@ -663,18 +694,31 @@ do (function()
                 end
             end
 
-            -- 2. Ground snap so Behind doesn't float over slopes or clip into hills
-            local gHit = Workspace:Raycast(Vector3.new(standPos.X, standPos.Y + 14, standPos.Z), Vector3.new(0, -36, 0), rp)
-            if gHit and (not gHit.Normal or gHit.Normal.Y >= 0.45)
-                and (not Enum or not Enum.Material or gHit.Material ~= Enum.Material.Water) then
-                local hum = getHum()
-                local root = getHRP()
-                local clearance = (hum and root) and math.clamp((hum.HipHeight or 2) + root.Size.Y * 0.5, 2.5, 5) or 3
-                local groundY = gHit.Position.Y + clearance
-                if math.abs(groundY - mPos.Y) <= 8 then
-                    standPos = Vector3.new(standPos.X, groundY, standPos.Z)
+            -- 2. Ground snap: unconditionally snap downward onto real floor (up to 120 st below tall/mounted bosses)
+            local groundY = resolveGroundStandingY(standPos.X, standPos.Z, bossRefY, farmRp, 7, 120)
+            if groundY then
+                standPos = Vector3.new(standPos.X, groundY, standPos.Z)
+            elseif bossFloorY then
+                standPos = Vector3.new(standPos.X, bossFloorY, standPos.Z)
+            else
+                local myHrp = getHRP()
+                if myHrp then
+                    standPos = Vector3.new(standPos.X, math.min(standPos.Y, myHrp.Position.Y), standPos.Z)
                 end
             end
+        end
+
+        if posMode == "Below" then
+            -- Full 3D lookAt straight toward the mob (pitched up when Below)
+            local toMob = mPos - standPos
+            if toMob.Magnitude < 0.05 then
+                return CFrame.new(standPos)
+            end
+            local flatDiff = Vector3.new(toMob.X, 0, toMob.Z)
+            if flatDiff.Magnitude < 0.15 then
+                return CFrame.lookAt(standPos, mPos, flatLook)
+            end
+            return CFrame.lookAt(standPos, mPos)
         end
 
         local aimHoriz = Vector3.new(mPos.X, standPos.Y, mPos.Z)
@@ -704,6 +748,9 @@ do (function()
 
     local function releaseCombatHover()
         setFarmNoclip(false)
+        if type(ClientCtx.setSwimHold) == "function" then
+            ClientCtx.setSwimHold("Combat", false)
+        end
         ClientCtx.setPhysicsHold("Combat", false)
     end
 
@@ -720,6 +767,7 @@ do (function()
     local function clearCombatHold(keepPosition)
         CombatState.holdTarget = nil
         CombatState.combatAimPos = nil
+        CombatState._hoverLockCF = nil
         if keepPosition and prevHoldActive then return end
         CombatState.holdCF = nil
         lastWrittenCF, lastWrittenRoot = nil, nil
@@ -1087,29 +1135,36 @@ do (function()
             if not reportGuardReady then
                 reportGuardReady = type(ClientCtx.ensureNamecallHook) == "function" and ClientCtx.ensureNamecallHook(true)
                 if not reportGuardReady then
-                    -- If closure hooks are already installed (common on Delta Android where getconnections
-                    -- misses some RunService callbacks), continue safely using closure guard instead of killing toggles.
+                    -- If closure hooks are installed (e.g. mobile/Delta where getconnections is partial),
+                    -- ALSO require upvalue remote-proxy coverage on StandStill/MoveWatch/DriftGuard
+                    -- so StandStillK2511p's task.spawn loop cannot leak CreepReportK2511p.
                     local closureOk = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.closureReady == true
-                    if closureOk then
+                    local installedHooks = _G.__ClientMoveReportStats and _G.__ClientMoveReportStats.installed or {}
+                    local sStats = ClientCtx.StealthStats
+                    local cov = sStats and sStats.upvalueCoverage or {}
+                    local function checkUpvals()
+                        local standOk = cov.StandStillK2511p and cov.StandStillK2511p.state == "PATCHED"
+                        local driftOk = cov.DriftGuardK2511j and cov.DriftGuardK2511j.state == "PATCHED"
+                        local moveOk = (cov.MoveWatchK2611h and cov.MoveWatchK2611h.state == "PATCHED") or installedHooks["MoveWatchK2611h/send"] == true
+                        return standOk and driftOk and moveOk
+                    end
+                    local upvalsOk = checkUpvals()
+                    if closureOk and not upvalsOk and type(ClientCtx.installStealthGuard) == "function" then
+                        pcall(ClientCtx.installStealthGuard, true)
+                        cov = (ClientCtx.StealthStats and ClientCtx.StealthStats.upvalueCoverage) or {}
+                        upvalsOk = checkUpvals()
+                    end
+                    if closureOk and upvalsOk then
                         reportGuardReady = true
                         if not _mobileFallbackNotified then
                             _mobileFallbackNotified = true
-                            notify("Mobile Compatibility", "Closure guard active (callback quarantine partial) — Auto Farm allowed.", 4)
+                            notify("Mobile Compatibility", "Closure + remote-proxy guard active (callback quarantine partial) — Auto Farm allowed.", 4)
                         end
                         return true
                     end
-                    -- Lite executors without getconnections/hookfunction: fall back cleanly to Grounded mode.
-                    local cbSup = ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.supported
-                    if cbSup == false or type(getconnections) ~= "function" or type(hookfunction) ~= "function" then
-                        if S.ui then S.ui.groundedMovement = true end
-                        reportGuardReady = type(ClientCtx.ensureNamecallHook) == "function" and ClientCtx.ensureNamecallHook() or true
-                        if not _mobileFallbackNotified then
-                            _mobileFallbackNotified = true
-                            notify("Mobile Compatibility", "Executor lacks guard hooks — switched to Grounded mode so Auto Farm stays active.", 5)
-                        end
-                        return true
-                    end
-                    stopCombatAndFarmSafely("GUARD_UNAVAILABLE", "movement report guard could not be installed")
+                    -- Fail-closed: never fall back to unguarded Grounded/MoveTo movement because
+                    -- MoveWatchK2611h and StandStillK2511p report Humanoid:MoveTo() without keyboard/touch input.
+                    stopCombatAndFarmSafely("GUARD_UNAVAILABLE", "movement report guard could not be installed safely on this executor")
                     return false
                 end
             end
@@ -1255,26 +1310,32 @@ do (function()
         end
 
         prevHoldActive = true
-        local hoverMode = S.farm.posMode == "Above" or S.farm.posMode == "Below"
+        local hoverMode = (S.farm.posMode == "Below" or S.farm.posMode == "Above")
+        local preVelY = hrp.AssemblyLinearVelocity.Y
+        local isOnGround = (not Enum or not Enum.Material or hum.FloorMaterial ~= Enum.Material.Air)
         if hoverMode then
             if type(ClientCtx.releaseFallExemption) == "function" then
                 ClientCtx.releaseFallExemption()
             end
-            ClientCtx.setPhysicsHold("Combat", true)
+            if type(ClientCtx.setSwimHold) == "function" then
+                ClientCtx.setSwimHold("Combat", true)
+            else
+                ClientCtx.setPhysicsHold("Combat", true)
+            end
             setFarmNoclip(true)
         else
             releaseCombatHover()
+            -- Never zero Y velocity in grounded combat: doing so at 60 FPS cancels gravity and causes mid-air hovering.
+            hrp.AssemblyLinearVelocity = Vector3.new(0, math.min(preVelY, 0), 0)
         end
-        hrp.AssemblyLinearVelocity = Vector3.zero
         hrp.AssemblyAngularVelocity = Vector3.zero
 
-        -- Combat always uses bounded steps, even if the general instant-travel option is enabled.
-        local speed = math.clamp(tonumber(S.ui.glideSpeed) or 145, 5, 380)
+        -- Combat always uses bounded steps inside the empirically verified <=65 st/s safe band.
+        local speed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 5, 65)
         if hoverMode then
-            speed = math.min(speed, math.clamp(tonumber(S.player.flySpeed) or 80, 5, 350))
+            speed = math.min(speed, math.clamp(tonumber(S.player.flySpeed) or 52, 5, 65))
         elseif S.farm.movementGuard then
-            -- Fast enough to stick tightly behind lunging/turning mobs & bosses without teleport spikes.
-            speed = math.min(speed, 115)
+            speed = math.min(speed, 65)
         end
         if CombatState.movement.speedCap then
             local lastCorrAt = CombatState.movement.lastCorrectionAt or 0
@@ -1296,7 +1357,13 @@ do (function()
                     if targetVelFlat.Magnitude > 0.5 then
                         local lead = targetVelFlat * 0.08
                         if lead.Magnitude > 3.0 then lead = lead.Unit * 3.0 end
-                        destCF = CFrame.lookAt(destCF.Position + lead, destCF.Position + lead + destCF.LookVector)
+                        local leadPos = destCF.Position + lead
+                        local leadRp = getFarmRayParams(holdMob)
+                        local leadGroundY = resolveGroundStandingY(leadPos.X, leadPos.Z, destCF.Position.Y, leadRp, 5, 120)
+                        if leadGroundY then
+                            leadPos = Vector3.new(leadPos.X, leadGroundY, leadPos.Z)
+                        end
+                        destCF = CFrame.lookAt(leadPos, leadPos + destCF.LookVector)
                     end
                 end
             end
@@ -1304,16 +1371,63 @@ do (function()
         local preWritePos = hrp.Position
         local flatErr = Vector3.new(destCF.Position.X - preWritePos.X, 0, destCF.Position.Z - preWritePos.Z).Magnitude
         local vertErr = math.abs(destCF.Position.Y - preWritePos.Y)
-        local inDeadband = (not hoverMode) and S.farm.movementGuard and flatErr <= 0.15 and vertErr <= 0.8
+        local inDeadband = (not hoverMode) and S.farm.movementGuard and isOnGround and flatErr <= 0.15 and vertErr <= 0.8
+        local stepDt = math.clamp((tonumber(dt) == tonumber(dt) and tonumber(dt)) or 0, 0.001, 0.06)
         local nextCF
-        if inDeadband then
+        local hoverUsedVelocity = false
+        if hoverMode then
+            -- Dedicated 3D Swim-Fly hover writer (matches Safe Glide & Fly):
+            -- uses AssemblyLinearVelocity (<=65 st/s) while chasing/moving, and zero-velocity anchor when arrived.
+            local aimPos = (holdMob and getModelPos(holdMob)) or (destCF.Position + destCF.LookVector * 10)
+            local function buildHoverFaceCF(pos)
+                local toAim = aimPos - pos
+                if toAim.Magnitude < 0.05 then return CFrame.new(pos) end
+                local flatTo = Vector3.new(toAim.X, 0, toAim.Z)
+                if flatTo.Magnitude < 0.15 then
+                    local fallbackUp = Vector3.new(destCF.LookVector.X, 0, destCF.LookVector.Z)
+                    if fallbackUp.Magnitude < 0.05 then fallbackUp = Vector3.new(0, 0, -1) end
+                    return CFrame.lookAt(pos, aimPos, fallbackUp.Unit)
+                end
+                return CFrame.lookAt(pos, aimPos)
+            end
+            local diff = destCF.Position - preWritePos
+            local rem = diff.Magnitude
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            if rem > 0.35 then
+                local dir = diff / rem
+                local stepSpeed = math.min(speed, rem / stepDt)
+                local vel = dir * stepSpeed
+                local nextPos = preWritePos + vel * stepDt
+                nextCF = buildHoverFaceCF(nextPos)
+                if type(ClientCtx.recordHubCommand) == "function" then
+                    pcall(ClientCtx.recordHubCommand, "combat", preWritePos, nextPos)
+                end
+                CombatState.movement.maxStepStuds = math.max(CombatState.movement.maxStepStuds, stepSpeed * stepDt)
+                hrp.CFrame = buildHoverFaceCF(preWritePos)
+                hrp.AssemblyLinearVelocity = vel
+                CombatState._hoverLockCF = nil
+                hoverUsedVelocity = true
+            else
+                nextCF = buildHoverFaceCF(destCF.Position)
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.CFrame = nextCF
+                CombatState._hoverLockCF = nextCF
+            end
+        elseif inDeadband then
+            CombatState._hoverLockCF = nil
             local lookFlat = Vector3.new(destCF.LookVector.X, 0, destCF.LookVector.Z)
             lookFlat = (lookFlat.Magnitude > 0.05) and lookFlat.Unit or hrp.CFrame.LookVector
             nextCF = CFrame.lookAt(preWritePos, preWritePos + lookFlat)
-            hrp.AssemblyLinearVelocity = (S.ui and S.ui.physicsMovement) and targetVelFlat or Vector3.zero
+            local keepVy = math.min(preVelY, 0)
+            if S.ui and S.ui.physicsMovement then
+                hrp.AssemblyLinearVelocity = Vector3.new(targetVelFlat.X, keepVy, targetVelFlat.Z)
+            else
+                hrp.AssemblyLinearVelocity = Vector3.new(0, keepVy, 0)
+            end
             hrp.AssemblyAngularVelocity = Vector3.zero
             hrp.CFrame = nextCF
         else
+            CombatState._hoverLockCF = nil
             nextCF = ClientCtx.stepMovementCF(hrp.CFrame, destCF, dt, speed)
             CombatState.movement.maxStepStuds = math.max(CombatState.movement.maxStepStuds, (nextCF.Position - hrp.Position).Magnitude)
             if type(ClientCtx.recordHubCommand) == "function" then
@@ -1321,21 +1435,46 @@ do (function()
             end
             if ClientCtx.applyMovementStep then
                 nextCF = ClientCtx.applyMovementStep(hrp, destCF, dt, speed)
+                -- Keep non-hover combat strictly grounded: suppress unintended upward lift on flat ground
+                -- and let gravity pull the character down onto the floor whenever airborne.
+                if not hoverMode and S.ui and S.ui.physicsMovement then
+                    local curV = hrp.AssemblyLinearVelocity
+                    local dy = destCF.Position.Y - preWritePos.Y
+                    if isOnGround and dy <= 1.2 then
+                        hrp.AssemblyLinearVelocity = Vector3.new(curV.X, math.min(curV.Y, 0), curV.Z)
+                    elseif (not isOnGround) and dy <= 0.6 then
+                        hrp.AssemblyLinearVelocity = Vector3.new(curV.X, math.min(preVelY, curV.Y, -16), curV.Z)
+                    end
+                end
             else
                 hrp.CFrame = nextCF
             end
         end
-        local stepDt = math.clamp((tonumber(dt) == tonumber(dt) and tonumber(dt)) or 0, 0, 0.06)
-        lastWriteInfo.mode = (S.ui and S.ui.physicsMovement) and "PHYSICS_VELOCITY" or "CFRAME"
+        lastWriteInfo.mode = (hoverMode and (hoverUsedVelocity and "PHYSICS_VELOCITY" or "CFRAME"))
+            or ((S.ui and S.ui.physicsMovement) and "PHYSICS_VELOCITY" or "CFRAME")
         lastWriteInfo.renderPos = hrp.Position
         lastWriteInfo.at = nowRender
-        lastWriteInfo.vel = (stepDt > 0) and ((nextCF.Position - preWritePos) / stepDt) or Vector3.zero
+        lastWriteInfo.vel = ((hoverMode and hoverUsedVelocity) or ((not hoverMode) and S.ui and S.ui.physicsMovement)) and hrp.AssemblyLinearVelocity
+            or ((stepDt > 0) and ((nextCF.Position - preWritePos) / stepDt) or Vector3.zero)
         lastWrittenCF, lastWrittenRoot = nextCF, hrp
         CombatState.holdCF = nextCF
         CInstr.push("RenderStep", hrp, hum, { expected = nextCF.Position, writer = "CombatHold" })
 
         CombatState.combatAimPos = CombatState.holdTarget and getBallisticAimPos(CombatState.holdTarget, S.farm.bowChargeSec) or nil
     end)
+    if RunService.PreSimulation then
+        regConn(RunService.PreSimulation:Connect(function()
+            if not isAliveEpoch() or not prevHoldActive then return end
+            local lockCF = CombatState._hoverLockCF
+            if not lockCF or (S.farm.posMode ~= "Below" and S.farm.posMode ~= "Above") then return end
+            local hrpNow = getHRP()
+            if hrpNow and hrpNow.Parent then
+                hrpNow.AssemblyLinearVelocity = Vector3.zero
+                hrpNow.AssemblyAngularVelocity = Vector3.zero
+                hrpNow.CFrame = lockCF
+            end
+        end))
+    end
     regCleanup(function()
         pcall(function() RunService:UnbindFromRenderStep(BIND_COMBAT_HOLD) end)
     end)
@@ -1510,7 +1649,6 @@ do (function()
                 local hum = type(getHum) == "function" and getHum() or nil
                 local bwAir = char and type(char.GetAttribute) == "function" and tonumber(char:GetAttribute("BW_AirUntil"))
                 local isAir = (bwAir and srvNow < bwAir)
-                    or (S.farm.posMode == "Above")
                     or (hum and (not hum.PlatformStand) and hum.FloorMaterial == Enum.Material.Air)
                 local act = isAir and "aerial_attack" or "critical_attack"
                 if not onLiveCooldown("m2_" .. act) and not onLiveCooldown(act) then
@@ -1760,7 +1898,8 @@ do (function()
         local wCatPre = ClientCtx.getWeaponCategory(eqUidPre)
         local isRangedPre = (wCatPre == "Bow" or wCatPre == "Staff" or wCatPre == "Gun")
         local approachThreshold = isRangedPre and 95 or 80
-        local needCliffClimb = hrp and destCF
+        local isHoverFarmMode = (S.farm.posMode == "Below" or S.farm.posMode == "Above")
+        local needCliffClimb = (not isHoverFarmMode) and hrp and destCF
             and ((destCF.Position.Y - hrp.Position.Y) > 6.5
                 or (isRangedPre and (destCF.Position - hrp.Position).Magnitude > 10 and not hasRangedLOS(hrp.Position, destCF.Position, target)))
             and (os.clock() - (CombatState._lastCliffTransitAt or 0)) >= 2.0
@@ -1772,7 +1911,7 @@ do (function()
             clearCombatHold()
             CombatState.approachActive = true
             local targetPos = getModelPos(target)
-            local transitGoal = needCliffClimb and destCF or (targetPos and CFrame.new(targetPos) or destCF)
+            local transitGoal = (needCliffClimb or isHoverFarmMode) and destCF or (targetPos and CFrame.new(targetPos) or destCF)
             local stopDist = (isRangedPre and not needCliffClimb) and math.max((tonumber(S.farm.dist) or 16) + 10, 44) or nil
             local arrived = transitGoal and ClientCtx.moveToCFrame(transitGoal, false, stopDist and function()
                 if not isAliveEpoch() or not isMobAlive(target) or CombatState.playerGuardPaused or CombatState.acAlertPaused or CombatState.movement.blocked then

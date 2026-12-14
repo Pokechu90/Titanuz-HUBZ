@@ -269,14 +269,14 @@ do (function()
         if not targetPos then return false, nil end
 
         local approachCF = pv and computeGroundedNpcApproach(pv) or CFrame.new(targetPos.X, findGroundY(targetPos.X, targetPos.Z, targetPos.Y + 12), targetPos.Z)
-        moveToCFrame(approachCF, not S.ui.safeGlide)
+        moveToCFrame(approachCF, false)
         task.wait(0.15)
 
         -- Re-check after streaming in; finish close approach if still outside server Talk radius
         npc, pv = getLiveNpc(npcName)
         local hrp = getHRP()
         if pv and hrp and (hrp.Position - pv.Position).Magnitude > math.min(limit - 1.0, 10.0) then
-            moveToCFrame(computeGroundedNpcApproach(pv), not S.ui.safeGlide)
+            moveToCFrame(computeGroundedNpcApproach(pv), false)
             task.wait(0.12)
             hrp = getHRP()
         end
@@ -948,12 +948,12 @@ do (function()
                 local vinePP, vinePos = findBottomVinePrompt()
                 if not vinePos then
                     local gy = findGroundY(-1430, -230, 220)
-                    moveToCFrame(CFrame.new(-1430, gy, -230), not S.ui.safeGlide)
+                    moveToCFrame(CFrame.new(-1430, gy, -230), false)
                     task.wait(0.4)
                     vinePP, vinePos = findBottomVinePrompt()
                 end
                 if vinePP and vinePos then
-                    moveToCFrame(CFrame.new(vinePos + Vector3.new(0, 2, 0)), not S.ui.safeGlide)
+                    moveToCFrame(CFrame.new(vinePos + Vector3.new(0, 2, 0)), false)
                     task.wait(0.2)
                     pcall(triggerPrompt, vinePP, 0.6)
                     local tWarp = os.clock()
@@ -974,7 +974,7 @@ do (function()
         else
             local reached = travelToNPC(desired.npcName, 12)
             if not reached then
-                moveToCFrame(CFrame.new(desired.pos + Vector3.new(0, 3, 0)), not S.ui.safeGlide)
+                moveToCFrame(CFrame.new(desired.pos + Vector3.new(0, 3, 0)), false)
             end
         end
         task.wait(0.25)
@@ -1037,12 +1037,12 @@ do (function()
                 ClientCtx.clearCombatHold()
             end
             if type(ClientCtx.patrolMissingMob) == "function" then
-                ClientCtx.patrolMissingMob(mobTypeName, fallbackPos, preferredZone, not S.ui.safeGlide)
+                ClientCtx.patrolMissingMob(mobTypeName, fallbackPos, preferredZone, false)
             else
                 local dest = fallbackPos or resolveZoneCenterForMob(mobTypeName, preferredZone)
                 if dest then
                     local gy = findGroundY(dest.X, dest.Z, dest.Y + 250)
-                    moveToCFrame(CFrame.new(dest.X, gy, dest.Z), not S.ui.safeGlide)
+                    moveToCFrame(CFrame.new(dest.X, gy, dest.Z), false)
                 end
             end
             return false
@@ -1084,7 +1084,7 @@ do (function()
             local p = getModelPos(bestModel)
             local gy = findGroundY(p.X, p.Z, p.Y + 12)
             if math.abs(gy - p.Y) > 10 then gy = p.Y + 1.5 end
-            moveToCFrame(CFrame.new(p.X, gy, p.Z) * CFrame.new(0, 0, 2.5), not S.ui.safeGlide)
+            moveToCFrame(CFrame.new(p.X, gy, p.Z) * CFrame.new(0, 0, 2.5), false)
             task.wait(0.15)
             triggerPrompt(bestPP, math.min(bestPP.HoldDuration or 0.5, 1.8))
             task.wait(0.2)
@@ -1289,11 +1289,11 @@ do (function()
             end
             local gy = findGroundY(cauldronPos.X, cauldronPos.Z, cauldronPos.Y + 12)
             if math.abs(gy - cauldronPos.Y) > 10 then gy = cauldronPos.Y + 1 end
-            moveToCFrame(CFrame.new(cauldronPos.X + 3, gy, cauldronPos.Z + 3), not S.ui.safeGlide)
+            moveToCFrame(CFrame.new(cauldronPos.X + 3, gy, cauldronPos.Z + 3), false)
             if brewPP then
                 local hrp = getHRP()
                 if hrp and (hrp.Position - cauldronPos).Magnitude > 10 then
-                    moveToCFrame(CFrame.new(cauldronPos + Vector3.new(0, 1.5, 3)), not S.ui.safeGlide)
+                    moveToCFrame(CFrame.new(cauldronPos + Vector3.new(0, 1.5, 3)), false)
                 end
             end
 
@@ -1375,7 +1375,7 @@ do (function()
         local nPos = getModelPos(bestNode)
         local gy = findGroundY(nPos.X, nPos.Z, nPos.Y + 12)
         if math.abs(gy - nPos.Y) > 10 then gy = nPos.Y + 1.5 end
-        moveToCFrame(CFrame.new(nPos.X, gy, nPos.Z) * CFrame.new(0, 0, 2.5), not S.ui.safeGlide)
+        moveToCFrame(CFrame.new(nPos.X, gy, nPos.Z) * CFrame.new(0, 0, 2.5), false)
         task.wait(0.12)
 
         if kind == "Tree" then
@@ -1437,7 +1437,7 @@ do (function()
                 end
                 local gy = findGroundY(pt.X, pt.Z, pt.Y + 12)
                 if math.abs(gy - pt.Y) > 10 then gy = pt.Y + 1.5 end
-                moveToCFrame(CFrame.new(pt.X, gy, pt.Z), not S.ui.safeGlide)
+                moveToCFrame(CFrame.new(pt.X, gy, pt.Z), false)
                 task.wait(0.25)
                 if handleSideQuestSpots(obj.target) then
                     return true
@@ -1505,7 +1505,7 @@ do (function()
                     end
                     local bPos = bestBody.Position
                     local gy = findGroundY(bPos.X, bPos.Z, bPos.Y + 10)
-                    moveToCFrame(CFrame.new(bPos.X, gy, bPos.Z), not S.ui.safeGlide)
+                    moveToCFrame(CFrame.new(bPos.X, gy, bPos.Z), false)
                     local ring = findBeeCatchRing(bestBody)
                     local t0 = os.clock()
                     while isAliveEpoch() and S.quests.autoStoryQuest and not isGuardPaused() and bestBee.Parent and (os.clock() - t0) < 2.4 do
@@ -1519,7 +1519,9 @@ do (function()
                             else
                                 hrpNow.AssemblyLinearVelocity = Vector3.zero
                                 if (hrpNow.Position - bestBody.Position).Magnitude > 7.5 then
-                                    hrpNow.CFrame = CFrame.new(bestBody.Position.X, hrpNow.Position.Y, bestBody.Position.Z)
+                                    moveToCFrame(CFrame.new(bestBody.Position.X, hrpNow.Position.Y, bestBody.Position.Z), false, function()
+                                        return S.quests.autoStoryQuest and not isGuardPaused() and bestBee.Parent ~= nil
+                                    end)
                                 end
                             end
                         end
@@ -1754,7 +1756,7 @@ do (function()
                                 ClientCtx.clearCombatHold()
                             end
                             QS.storyObjText = "Accepting 1st Guild Board Hunt"
-                            moveToCFrame(CFrame.new(1650, findGroundY(1650, 345, 300), 345), not S.ui.safeGlide)
+                            moveToCFrame(CFrame.new(1650, findGroundY(1650, 345, 300), 345), false)
                             pollGuildBoard(true)
                             task.wait(0.6)
                             return
@@ -2083,11 +2085,17 @@ do (function()
 
     local function setGatherStealth(on)
         if ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement() then on = false end
-        if type(ClientCtx.setPhysicsHold) == "function" then
-            ClientCtx.setPhysicsHold("Gather", on == true)
+        local active = on == true
+        if type(ClientCtx.setSwimHold) == "function" then
+            ClientCtx.setSwimHold("Gather", active)
+            if not active and type(ClientCtx.setPhysicsHold) == "function" then
+                ClientCtx.setPhysicsHold("Gather", false)
+            end
+        elseif type(ClientCtx.setPhysicsHold) == "function" then
+            ClientCtx.setPhysicsHold("Gather", active)
         end
         if type(ClientCtx.setNoclipOwner) == "function" then
-            ClientCtx.setNoclipOwner("Gather", on == true)
+            ClientCtx.setNoclipOwner("Gather", active)
         end
     end
     if type(ClientCtx.regCleanup) == "function" then
@@ -2668,13 +2676,9 @@ do (function()
                             or (treeOutside and not isTreeGatherPositionClear(target,hrp.Position)) then
                             local recoveryCF = computeGatherStandCF(target)
                             if not recoveryCF then gatherBlacklist[target.inst]=now+20;break end
-                            if treeOutside or ClientCtx.isGroundedMovement() then
-                                if not moveToCFrame(recoveryCF, not S.gather.glideNodes, function()
-                                    return S.gather.enabled and not isGuardPaused()
-                                end) then break end
-                            else
-                                hrp.CFrame = recoveryCF
-                            end
+                            if not moveToCFrame(recoveryCF, false, function()
+                                return S.gather.enabled and not isGuardPaused()
+                            end) then break end
                         end
                     end
                     task.wait(0.18)
@@ -2763,7 +2767,7 @@ do (function()
                 if pos then
                     local gy = findGroundY(pos.X, pos.Z, pos.Y + 8)
                     if math.abs(gy - pos.Y) > 8 then gy = pos.Y + 0.5 end
-                    moveToCFrame(CFrame.new(pos.X, gy, pos.Z + 2), not S.ui.safeGlide)
+                    moveToCFrame(CFrame.new(pos.X, gy, pos.Z + 2), false)
                     task.wait(0.1)
                     triggerPrompt(pp, math.min((pp.HoldDuration or 0.5) + 0.15, 1.5))
                     count = count + 1
@@ -2772,7 +2776,7 @@ do (function()
                 end
             end
         end
-        moveToCFrame(origCF, not S.ui.safeGlide)
+        moveToCFrame(origCF, false)
         notify("Coin Chests", count > 0 and ("Collected %d ready coin %s."):format(count, count == 1 and "chest" or "chests") or "No ready coin chests to collect.", 3.5)
     end
 end)() end

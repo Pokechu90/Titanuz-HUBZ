@@ -19,6 +19,7 @@ do (function()
     local getAllMobs      = ClientCtx.getAllMobs
     local isLocalAlive   = ClientCtx.isLocalAlive
     local moveToCFrame   = ClientCtx.moveToCFrame
+    local setSwimHold    = ClientCtx.setSwimHold
     local setPhysicsHold = ClientCtx.setPhysicsHold
     local setNoclipOwner = ClientCtx.setNoclipOwner
     local isMoveActive   = ClientCtx.isMoveActive
@@ -315,11 +316,7 @@ do (function()
     local function ensureNamecallHook(forceScan)
         if ClientCtx.InstallLocked or not isAliveEpoch() then return false end
         local function computeGuardState()
-            if ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement() then
-                local nativeStats = _G.__ClientMoveReportStats
-                if nativeStats then nativeStats.scope = "grounded-native" end
-                return false
-            end
+            local grounded = ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement() or false
             local movement = ClientCtx.Combat and ClientCtx.Combat.movement
             local glide = type(ClientCtx.isMoveActive)=="function" and ClientCtx.isMoveActive() or false
             local flight = S.player.flyEnabled == true
@@ -327,7 +324,8 @@ do (function()
             local automatic = S.farm.movementGuard and (glide or flight or farmWindow)
             local stats = _G.__ClientMoveReportStats
             if stats then
-                stats.scope = S.player.acReportGuard and "manual" or (automatic and (glide and "glide" or flight and "flight" or "farm-grace") or "inactive")
+                local baseScope = S.player.acReportGuard and "manual" or (automatic and (glide and "glide" or flight and "flight" or "farm-grace") or "inactive")
+                stats.scope = grounded and ("grounded+" .. baseScope) or baseScope
             end
             return isAliveEpoch() and (S.player.acReportGuard or automatic)
         end
@@ -351,9 +349,11 @@ do (function()
             local ranAnyScan = false
             for _, entry in ipairs({
                 { "send", "MoveWatchK2611h", "report" },
+                { "send", "StandStillK2511p", "report" },
                 { "report", "StandStillK2511p", "report" },
                 { "skipChar", "StandStillK2511p", "skip" },
                 { "report", "WeaponFloatGuardK2511j", "weapon" },
+                { "report", "ForeignMoverWatchK1112r", "report" },
                 -- Verified DriftGuard paths: skip prevents the local velocity latch; reports are local-character scoped.
                 { "skipChar", "DriftGuardK2511j", "character-skip" },
                 { "report", "DriftGuardK2511j", "character-report" },
@@ -508,7 +508,7 @@ do (function()
     local function attachRojoChildListener(rojoFolder)
         if not rojoFolder or ClientCtx.InstallLocked then return false end
         regConn(rojoFolder.ChildAdded:Connect(function(child)
-            if child.Name=="MoveWatchK2611h" or child.Name=="StandStillK2511p" or child.Name=="WeaponFloatGuardK2511j" or child.Name=="DriftGuardK2511j" then
+            if child.Name=="MoveWatchK2611h" or child.Name=="StandStillK2511p" or child.Name=="WeaponFloatGuardK2511j" or child.Name=="DriftGuardK2511j" or child.Name=="ForeignMoverWatchK1112r" then
                 resetGuardBackoff()
                 task.defer(function()
                     if isAliveEpoch() and not ClientCtx.InstallLocked then
@@ -542,9 +542,11 @@ do (function()
             local needHookScan = false
             for _, pair in ipairs({
                 { "MoveWatchK2611h", "MoveWatchK2611h/send" },
+                { "StandStillK2511p", "StandStillK2511p/send" },
                 { "StandStillK2511p", "StandStillK2511p/skipChar" },
                 { "StandStillK2511p", "StandStillK2511p/report" },
                 { "WeaponFloatGuardK2511j", "WeaponFloatGuardK2511j/report" },
+                { "ForeignMoverWatchK1112r", "ForeignMoverWatchK1112r/report" },
                 { "DriftGuardK2511j", "DriftGuardK2511j/skipChar" },
                 { "DriftGuardK2511j", "DriftGuardK2511j/report" },
                 { "DriftGuardK2511j", "DriftGuardK2511j/reportStuck" },
@@ -564,6 +566,7 @@ do (function()
                 or ((rc == nil or rc:FindFirstChild("StandStillK2511p") ~= nil) and not (cov.StandStillK2511p and cov.StandStillK2511p.state == "PATCHED"))
                 or ((rc == nil or rc:FindFirstChild("DriftGuardK2511j") ~= nil) and not (cov.DriftGuardK2511j and cov.DriftGuardK2511j.state == "PATCHED"))
                 or ((rc == nil or rc:FindFirstChild("MoveWatchK2611h") ~= nil) and not (cov.MoveWatchK2611h and cov.MoveWatchK2611h.state == "PATCHED"))
+                or ((rc ~= nil and rc:FindFirstChild("ForeignMoverWatchK1112r") ~= nil) and not (cov.ForeignMoverWatchK1112r and cov.ForeignMoverWatchK1112r.state == "PATCHED"))
             local needLazyWeapon = (rc == nil or rc:FindFirstChild("WeaponFloatGuardK2511j") ~= nil)
                 and not (cov.WeaponFloatGuardK2511j and cov.WeaponFloatGuardK2511j.state == "PATCHED")
                 and (nowTick - lastLazyStealthAt) >= 20
@@ -775,6 +778,7 @@ do (function()
         MoveWatchK2611h = true,
         DriftGuardK2511j = true,
         WeaponFloatGuardK2511j = true,
+        ForeignMoverWatchK1112r = true,
     }
     local EXTERNAL_LINKS_SCRIPTS = {
         StandStillK2511p = true,
@@ -784,6 +788,7 @@ do (function()
         CreepReportK2511p = true,
         MoveReportK2611h = true,
         DriftReportK2511j = true,
+        ForeignMoverK1112r = true,
     }
 
     local stealthScanInProgress = false
@@ -850,6 +855,7 @@ do (function()
             and isScriptCovered("DriftGuardK2511j")
             and isScriptCovered("MoveWatchK2611h")
             and isScriptCovered("WeaponFloatGuardK2511j")
+            and isScriptCovered("ForeignMoverWatchK1112r")
             and (not wantExtHook or stealthStats.externalLinksHooked >= 2)
 
         if not allPatched and type(getgc) == "function" then
@@ -876,11 +882,13 @@ do (function()
                             cov.closures = cov.closures + 1
                             if cov.state == "UNSEEN" then cov.state = "NIL_UNINIT" end
 
-                            -- Never mutate upvalues of closures already patched/cloned by hookfunction()
+                            -- Never mutate upvalues of closures already patched/cloned by hookfunction().
+                            -- Do not mark upvalue coverage as PATCHED solely from a hooked closure:
+                            -- StandStillK2511p has a task.spawn loop that fires the remote upvalue directly.
                             local moveHooks = _G.__ClientMoveReportHooks
                             local isHookedClosure = type(moveHooks) == "table" and moveHooks[fn] ~= nil
                             if isHookedClosure then
-                                cov.state = "PATCHED"
+                                cov.hookedClosures = (cov.hookedClosures or 0) + 1
                             elseif type(getUps) == "function" and type(setUp) == "function" then
                                 local okU, ups = pcall(getUps, fn)
                                 if okU and type(ups) == "table" then
@@ -1219,14 +1227,15 @@ do (function()
     regCleanup(function() setCharNoclip(false) end)
 
     local prevFlyOn = false
-    local flightRoot, flightCommand, flightStartedAt = nil, nil, nil
+    local flightRoot, flightCommand, flightStartedAt, flightHoldPos = nil, nil, nil, nil
     local flightStats = { active = false, corrections = 0, maxCorrection = 0, history = {} }
     ClientCtx.FlightMovementStatus = flightStats
     local function stopFlightCleanly()
         local hrp = getHRP()
+        if type(setSwimHold) == "function" then setSwimHold("Fly", false) end
         setPhysicsHold("Fly", false)
         setNoclipOwner("Fly", false)
-        flightRoot, flightCommand, flightStartedAt = nil, nil, nil
+        flightRoot, flightCommand, flightStartedAt, flightHoldPos = nil, nil, nil, nil
         flightStats.active = false
         if hrp then
             hrp.AssemblyLinearVelocity = Vector3.zero
@@ -1290,14 +1299,9 @@ do (function()
     end
     regCleanup(restoreLighting)
 
-    -- FLIGHT PHYSICS WRITER: one bounded CFrame step per simulation frame.
-    -- No timed ground/state spoofing and no extra catch-up teleport after a correction.
+    -- SWIM-FLY PHYSICS WRITER: verified <=65 st/s Swim state + baseline Noclip.
+    -- Rock-steady sky hover (0 bobbing) when idle; bounded velocity flight when steered.
     local function updateFlightMovement(dt)
-        if ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement() then
-            if prevFlyOn then prevFlyOn = false; stopFlightCleanly() end
-            setCharNoclip(false)
-            return
-        end
         if not isAliveEpoch() then
             if prevFlyOn then prevFlyOn = false; stopFlightCleanly() end
             return
@@ -1309,13 +1313,16 @@ do (function()
         if S.player.flyEnabled and hrp and hum and hum.Health > 0 and cam then
             if not prevFlyOn then
                 ClientCtx.cancelMove()
+                flightHoldPos = hrp.Position
             end
             prevFlyOn = true
             releaseFallExemption()
-            setPhysicsHold("Fly", true)
+            if type(setSwimHold) == "function" then
+                setSwimHold("Fly", true)
+            else
+                setPhysicsHold("Fly", true)
+            end
             setNoclipOwner("Fly", true)
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
 
             local dir = Vector3.zero
             if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir = dir + cam.CFrame.LookVector end
@@ -1329,16 +1336,16 @@ do (function()
                 dir = dir - Vector3.yAxis
             end
 
-            local spd = math.clamp(tonumber(S.player.flySpeed) or 80, 15, 350)
+            local spd = math.clamp(tonumber(S.player.flySpeed) or 52, 20, 65)
             local stepDt = tonumber(dt) or 0
             if stepDt ~= stepDt then stepDt = 0 end
             stepDt = math.clamp(stepDt, 0, 0.06)
             if flightRoot ~= hrp then
-                flightRoot, flightCommand, flightStartedAt = hrp, nil, os.clock()
+                flightRoot, flightCommand, flightStartedAt, flightHoldPos = hrp, nil, os.clock(), hrp.Position
             end
             if flightCommand then
                 local displacement = (hrp.Position - flightCommand.Position).Magnitude
-                if displacement > math.max(2, spd * stepDt * 1.5) then
+                if displacement > math.max(8, spd * stepDt * 2.5) then
                     flightStats.corrections = flightStats.corrections + 1
                     flightStats.maxCorrection = math.max(flightStats.maxCorrection, displacement)
                     local nowClk = os.clock()
@@ -1362,25 +1369,31 @@ do (function()
                         return
                     else
                         flightStats.lastAction = "REBASE_CONTINUE"
+                        flightHoldPos = hrp.Position
                     end
                 end
             end
             flightStats.active = true
             flightStats.airSeconds = os.clock() - flightStartedAt
             flightStats.speed = spd
-            local stepPos = hrp.Position
-            if dir.Magnitude > 0.05 then
-                stepPos = stepPos + dir.Unit * (spd * stepDt)
-            end
             local flatCam = cam.CFrame.LookVector
             local flatDir = Vector3.new(flatCam.X, 0, flatCam.Z)
-            local lookGoal = (flatDir.Magnitude > 0.05) and (stepPos + flatDir) or (stepPos + Vector3.new(0, 0, -1))
-            local flightGoal = CFrame.lookAt(stepPos, lookGoal)
-            if ClientCtx.applyMovementStep then
-                flightCommand = ClientCtx.applyMovementStep(hrp, flightGoal, stepDt, spd)
+            local lookVec = (flatDir.Magnitude > 0.05) and flatDir.Unit or Vector3.new(0, 0, -1)
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            if dir.Magnitude > 0.05 then
+                local moveDir = dir.Unit
+                local curPos = hrp.Position
+                local nextPos = curPos + moveDir * (spd * stepDt)
+                flightHoldPos = nextPos
+                hrp.CFrame = CFrame.lookAt(curPos, curPos + lookVec)
+                hrp.AssemblyLinearVelocity = moveDir * spd
+                flightCommand = CFrame.lookAt(nextPos, nextPos + lookVec)
             else
-                hrp.CFrame = flightGoal
-                flightCommand = hrp.CFrame
+                local anchor = flightHoldPos or hrp.Position
+                local holdCF = CFrame.lookAt(anchor, anchor + lookVec)
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.CFrame = holdCF
+                flightCommand = holdCF
             end
         else
             if prevFlyOn then
@@ -1507,7 +1520,7 @@ do (function()
     end
 
     -- ========================================================================
-    -- 3. INSTANT PROMPTS, CLICK TP, DEATH TP BACK & ANTI-AFK
+    -- 3. INSTANT PROMPTS, DEATH RETURN (SAFE GLIDE) & ANTI-AFK
     -- ========================================================================
     local origPromptHolds = {}
     restorePrompts = function()
@@ -1528,29 +1541,7 @@ do (function()
         pcall(function() pp.HoldDuration = 0 end)
     end))
 
-    -- Click TP (Ctrl + Left Click)
-    regConn(UserInputService.InputBegan:Connect(function(inp, gp)
-        if gp or not isAliveEpoch() then return end
-        if S.player.clickTp and inp.UserInputType == Enum.UserInputType.MouseButton1 then
-            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl) then
-                local cam = Workspace.CurrentCamera
-                local hrp = getHRP()
-                if cam and hrp then
-                    local mp = UserInputService:GetMouseLocation()
-                    local ray = cam:ViewportPointToRay(mp.X, mp.Y)
-                    local rp = RaycastParams.new()
-                    rp.FilterType = Enum.RaycastFilterType.Exclude
-                    rp.FilterDescendantsInstances = { getChar() }
-                    local res = Workspace:Raycast(ray.Origin, ray.Direction * 1500, rp)
-                    if res then
-                        moveToCFrame(CFrame.new(res.Position + Vector3.new(0, 4, 0)), true)
-                    end
-                end
-            end
-        end
-    end))
-
-    -- Auto Respawn (verified EldforgeAddons.Remotes.DeathScreen -> FireServer("Respawn")) + TP Back On Death + Death Webhook
+    -- Auto Respawn (verified EldforgeAddons.Remotes.DeathScreen -> FireServer("Respawn")) + Safe Glide Return + Death Webhook
     local lastDeathCF = nil
     local deathConn = nil
     local lastAutoRespawnAt = 0
@@ -1651,8 +1642,8 @@ do (function()
                 local hrp = newChar:WaitForChild("HumanoidRootPart", 8)
                 task.wait(0.35)
                 if hrp and isAliveEpoch() then
-                    moveToCFrame(saved + Vector3.new(0, 3, 0), not S.ui.safeGlide)
-                    notify("Death Return", "Returned to your previous location.", 3)
+                    moveToCFrame(saved + Vector3.new(0, 3, 0), false)
+                    notify("Death Return", "Glided back to your previous location.", 3)
                 end
             end)
         end
@@ -1734,7 +1725,7 @@ do (function()
                     ClientCtx.teleportToPlace("Adventurers' Guild")
                 else
                     local hrp = getHRP()
-                    if hrp then moveToCFrame(hrp.CFrame + Vector3.new(0, 260, 0), true) end
+                    if hrp then moveToCFrame(hrp.CFrame + Vector3.new(0, 260, 0), false) end
                 end
             end
         end
@@ -1802,7 +1793,7 @@ do (function()
                     elseif act == "Hearthvale Safe" or (ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement()) then
                         ClientCtx.teleportToPlace("Adventurers' Guild")
                     else
-                        moveToCFrame(CFrame.new(myPos.X, myPos.Y + 240, myPos.Z), true)
+                        moveToCFrame(CFrame.new(myPos.X, myPos.Y + 240, myPos.Z), false)
                     end
                     task.wait(2.5)
                 end

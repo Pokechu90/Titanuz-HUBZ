@@ -213,7 +213,7 @@ do
             -- If user picked a specific spot (e.g. Cloud Sea / Hearthvale Dock / Jade Lake), travel there first
             if chosenSpot and (hrp.Position - chosenSpot.stand).Magnitude > 35 then
                 FS.status = "Traveling to " .. tostring(spotKey) .. "..."
-                moveToCFrame(CFrame.new(chosenSpot.stand), not S.ui.safeGlide, function()
+                moveToCFrame(CFrame.new(chosenSpot.stand), false, function()
                     return S.fish.enabled and not isGuardPaused()
                 end)
                 if not isAliveEpoch() or not S.fish.enabled or isGuardPaused() then return end
@@ -229,7 +229,7 @@ do
                 if not waterPos then
                     local fallback = WATER_SPOTS["Hearthvale Dock"]
                     FS.status = "Traveling to Hearthvale Dock..."
-                    moveToCFrame(CFrame.new(fallback.stand), not S.ui.safeGlide, function()
+                    moveToCFrame(CFrame.new(fallback.stand), false, function()
                         return S.fish.enabled and not isGuardPaused()
                     end)
                     if not isAliveEpoch() or not S.fish.enabled or isGuardPaused() then return end
@@ -275,35 +275,45 @@ do
     end)
 
     -- ========================================================================
-    -- WORLD NAVIGATION / TELEPORTS API (Zones, Landmarks, Services, Bosses, NPCs)
+    -- WORLD NAVIGATION / SAFE GLIDE TRAVEL API (Zones, Landmarks, Services, Bosses, NPCs)
     -- ========================================================================
     function ClientCtx.teleportToPlace(name)
         for _, z in ipairs(ELD.ZONES) do
             if z.name == name or z.display == name then
-                moveToXZ(z.center.X, z.center.Z, not S.ui.safeGlide)
-                notify("Teleport", "Arrived at " .. z.name .. ".", 2.5)
+                moveToXZ(z.center.X, z.center.Z, false)
+                notify("Safe Travel", "Arrived at " .. z.name .. ".", 2.5)
                 return true
             end
         end
         for _, p in ipairs(ELD.PLACES) do
             if p.name == name then
-                moveToXZ(p.x, p.z, not S.ui.safeGlide)
-                notify("Teleport", "Arrived at " .. p.name .. ".", 2.5)
+                moveToXZ(p.x, p.z, false)
+                notify("Safe Travel", "Arrived at " .. p.name .. ".", 2.5)
                 return true
             end
         end
         for _, sv in ipairs(ELD.SERVICES) do
             if sv.name == name then
-                moveToXZ(sv.x, sv.z, not S.ui.safeGlide)
-                notify("Teleport", "Arrived at " .. sv.name .. ".", 2.5)
+                moveToXZ(sv.x, sv.z, false)
+                notify("Safe Travel", "Arrived at " .. sv.name .. ".", 2.5)
                 return true
             end
         end
         for _, b in ipairs(ELD.BOSSES) do
             if b.name == name or b.id == name then
-                moveToXZ(b.x, b.z, not S.ui.safeGlide)
-                notify("Teleport", "Arrived at " .. b.name .. " (Boss).", 2.5)
-                return true
+                local livePos = type(ClientCtx.getBossWorldPos) == "function" and ClientCtx.getBossWorldPos(b) or nil
+                if livePos then
+                    moveToXZ(livePos.X, livePos.Z, false)
+                    notify("Safe Travel", "Arrived at " .. b.name .. " (Boss).", 2.5)
+                    return true
+                elseif tonumber(b.x) and tonumber(b.z) then
+                    moveToXZ(b.x, b.z, false)
+                    notify("Safe Travel", "Arrived at " .. b.name .. " (Boss).", 2.5)
+                    return true
+                else
+                    notify("Safe Travel", b.name .. " is not currently spawned nearby.", 3)
+                    return false
+                end
             end
         end
         return false
@@ -329,12 +339,12 @@ do
         if npc then
             local ok, pv = pcall(function() return npc:GetPivot() end)
             if ok and pv then
-                moveToCFrame(pv * CFrame.new(0, 0, -4.5), not S.ui.safeGlide)
-                notify("NPC Teleport", "Arrived at " .. npcName .. ".", 2.5)
+                moveToCFrame(pv * CFrame.new(0, 0, -4.5), false)
+                notify("Safe Travel", "Arrived at " .. npcName .. ".", 2.5)
                 return true
             end
         end
-        notify("NPC Teleport", "NPC not found nearby: " .. tostring(npcName) .. ".", 3)
+        notify("Safe Travel", "NPC not found nearby: " .. tostring(npcName) .. ".", 3)
         return false
     end
 end

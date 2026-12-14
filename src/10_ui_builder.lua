@@ -154,7 +154,7 @@ do
         EspTargets        = { "EspPlayers", "EspFarPlrs", "EspMobs", "EspBosses", "EspChests", "EspResources", "EspNPCs" },
         EspDetails        = { "EspBoxes", "EspNames", "EspHP", "EspDist", "EspTracers", "EspChams" },
         CameraOptions     = { "FullBright", "NoShake", "InfZoom" },
-        MovementPerks     = { "InfStam", "NoDashCd", "InstPrompt", "ClickTp" },
+        MovementPerks     = { "InfStam", "NoDashCd", "InstPrompt" },
         PlayerProtection  = { "NoFallDmg", "AntiAfk" },
     }
     local promotedMultiToToggle = {
@@ -186,9 +186,6 @@ do
                 local active = object.value == true
                 if binding.inverse then active = not active end
                 selected[binding.label] = active or nil
-            elseif object.idx == "SafeGlide" and not present.TravelStyle then
-                table.insert(promoted, { type = "Dropdown", idx = "TravelStyle", value = object.value and "Glide" or "Direct", multi = false })
-                present.TravelStyle = true
             elseif object.type == "Dropdown" and type(object.value) == "table" then
                 local map = promotedMultiToToggle[object.idx]
                 if map then
@@ -202,7 +199,7 @@ do
                 end
                 if object.idx == "MovementExtras" and not present.MovementPerks then
                     local perks = {}
-                    for _, lbl in ipairs({ "Inf stamina", "No dash cooldown", "Instant prompts", "Ctrl + click TP" }) do
+                    for _, lbl in ipairs({ "Inf stamina", "No dash cooldown", "Instant prompts" }) do
                         if object.value[lbl] == true then perks[lbl] = true end
                     end
                     table.insert(promoted, { type = "Dropdown", idx = "MovementPerks", value = perks, multi = true })
@@ -324,10 +321,13 @@ do
         bindMulti(depBoss, "FarmBossTargets", "Boss Filter", S.farm, "bossTargets", bossNameList, "Leave empty to target all bosses")
 
         gbLeft:AddDropdown("FarmPosMode", {
-            Text = "Position", Default = S.farm.posMode,
-            Values = { "Behind", "Kiting", "Above", "Below", "Stand Front" },
-            Tooltip = "Behind/Stand Front stay close; Kiting holds ranged standoff with LOS & MobHome leash",
-            Callback = function(v) S.farm.posMode = v end,
+            Text = "Position", Default = (S.farm.posMode == "Above") and "Below" or S.farm.posMode,
+            Values = { "Behind", "Kiting", "Below", "Stand Front" },
+            Tooltip = "Below hovers safely under the mob; Behind/Stand Front stay close; Kiting holds ranged standoff with LOS",
+            Callback = function(v)
+                local norm = (v == "Above") and "Below" or v
+                S.farm.posMode = norm
+            end,
         })
         gbLeft:AddSlider("FarmDist", {
             Text = "Distance", Default = S.farm.dist, Min = 2, Max = 45, Rounding = 1, Suffix = " st",
@@ -840,9 +840,10 @@ do
             Text = "Scan Range", Default = S.gather.scanRange, Min = 200, Max = 3000, Rounding = 0, Suffix = " st",
             Callback = function(v) S.gather.scanRange = v end,
         })
-        bindFlags(gbLeft, "GatherTravel", "Travel Mode", S.gather, {
-            { "Smooth glide", "glideNodes" },
-            { "Underground",  "stealthUnder" },
+        gbLeft:AddToggle("GatherUnderground", {
+            Text = "Underground Gather", Default = S.gather.stealthUnder, Risky = true,
+            Tooltip = "Positions beneath ore/herb nodes while gathering (keep OFF for lowest detection risk)",
+            Callback = function(v) S.gather.stealthUnder = v end,
         })
         gbLeft:AddButton({ Text = "Collect Ready Chests", Func = function() task.spawn(ClientCtx.collectAllReadyCoinChestsNow) end })
         ui.lblGatherStatus = gbLeft:AddLabel("Gather: Idle | Nodes: 0 | Chests: 0", true)
@@ -878,8 +879,8 @@ do
     -- 6. WORLD -> TRAVEL
     -- ========================================================================
     do
-        local tab    = catWorld:AddSubTab("Travel", "compass", "Teleports, servers & codes")
-        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Teleport", IconName = "map-pin", Description = "Destinations & travel actions" })
+        local tab    = catWorld:AddSubTab("Travel", "compass", "Safe travel, servers & codes")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Safe Travel", IconName = "map-pin", Description = "Destinations via safe glide transit" })
         local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Server & Codes", IconName = "server", Description = "Server actions & reward codes" })
 
         local destinations = { Zone = zoneNames, Landmark = {}, Boss = bossNameList, Service = {}, NPC = ClientCtx.getNPCList() }
@@ -905,10 +906,10 @@ do
         })
         gbLeft:AddButton({ Text = "Travel Now", Func = function()
             if not travelDestination then
-                notify("Teleport", "Select a destination first.", 2.5)
+                notify("Safe Travel", "Select a destination first.", 2.5)
                 return
             end
-            notify("Teleport", "Traveling to " .. tostring(travelDestination) .. "...", 2)
+            notify("Safe Travel", "Gliding to " .. tostring(travelDestination) .. "...", 2)
             task.spawn(travelKind == "NPC" and ClientCtx.teleportToNPC or ClientCtx.teleportToPlace, travelDestination)
         end })
         local depNpc = gbLeft:AddDependencyBox()
@@ -993,27 +994,61 @@ do
     -- ========================================================================
     do
         local tab    = catPlayer:AddSubTab("Character", "user", "Movement, progression & survival")
-        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Movement & Transit", IconName = "footprints", Description = "Movement options & travel preferences" })
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Movement & Transit", IconName = "footprints", Description = "Safe glide transit & movement" })
         local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Survival & Progression", IconName = "heart", Description = "Healing, stats & recovery" })
 
-        gbLeft:AddDropdown("MovementMode", {
-            Text = "Transit Engine", Default = S.ui.groundedMovement and "Grounded" or "Fast Physics",
-            Values = { "Fast Physics", "Grounded" },
-            Tooltip = "Fast Physics uses bounded velocity transit; Grounded uses native pathfinding",
+        local GLIDE_PRESETS = {
+            ["Legit (26 st/s)"]    = 26,
+            ["Balanced (52 st/s)"] = 52,
+            ["Max Safe (65 st/s)"] = 65,
+        }
+        local function presetForSpeed(spd)
+            local s = math.floor((tonumber(spd) or 65) + 0.5)
+            if s == 26 then return "Legit (26 st/s)" end
+            if s == 52 then return "Balanced (52 st/s)" end
+            if s == 65 then return "Max Safe (65 st/s)" end
+            return "Custom"
+        end
+        local syncingGlideUi = false
+        local ddGlidePreset, slGlideSpeed
+        ddGlidePreset = gbLeft:AddDropdown("TransitPreset", {
+            Text = "Glide Preset", Default = presetForSpeed(S.ui.glideSpeed),
+            Values = { "Max Safe (65 st/s)", "Balanced (52 st/s)", "Legit (26 st/s)", "Custom" },
+            Tooltip = "Verified 0-rubberband ceiling is 65 st/s (80+ st/s triggers server rubberband/Error 267)",
             Callback = function(value)
-                ClientCtx.cancelMove()
-                S.ui.groundedMovement = value == "Grounded"
-                if ClientCtx.clearMovementOwners then ClientCtx.clearMovementOwners() end
-                if ClientCtx.clearCombatHold then ClientCtx.clearCombatHold() end
-                if ClientCtx.updateMovementCallbackGuard then ClientCtx.updateMovementCallbackGuard() end
+                if syncingGlideUi then return end
+                local spd = GLIDE_PRESETS[value]
+                if spd then
+                    S.ui.safeGlide = true
+                    S.ui.groundedMovement = false
+                    S.ui.glideSpeed = spd
+                    if slGlideSpeed and type(slGlideSpeed.SetValue) == "function" then
+                        syncingGlideUi = true
+                        slGlideSpeed:SetValue(spd)
+                        syncingGlideUi = false
+                    end
+                end
             end,
         })
-        gbLeft:AddDropdown("TravelStyle", {
-            Text = "Travel Style", Default = S.ui.safeGlide and "Glide" or "Direct",
-            Values = { "Glide", "Direct" },
-            Callback = function(value) S.ui.safeGlide = value == "Glide" end,
+        slGlideSpeed = gbLeft:AddSlider("GlideSpeed", {
+            Text = "Safe Glide Speed", Default = math.clamp(tonumber(S.ui.glideSpeed) or 65, 26, 65),
+            Min = 26, Max = 65, Rounding = 0, Suffix = " st/s",
+            Tooltip = "Verified 0-rubberband band: 26-65 st/s. Instant TP disabled.",
+            Callback = function(v)
+                local clamped = math.clamp(tonumber(v) or 65, 26, 65)
+                S.ui.safeGlide = true
+                S.ui.groundedMovement = false
+                S.ui.glideSpeed = clamped
+                if not syncingGlideUi and ddGlidePreset and type(ddGlidePreset.SetValue) == "function" then
+                    local want = presetForSpeed(clamped)
+                    if ddGlidePreset.Value ~= want then
+                        syncingGlideUi = true
+                        ddGlidePreset:SetValue(want)
+                        syncingGlideUi = false
+                    end
+                end
+            end,
         })
-        gbLeft:AddSlider("GlideSpeed", { Text = "Transit Speed", Default = S.ui.glideSpeed, Min = 45, Max = 380, Rounding = 0, Suffix = " st/s", Callback = function(v) S.ui.glideSpeed = v end })
 
         gbLeft:AddDivider()
         local tgFly = gbLeft:AddToggle("FlyEnabled", {
@@ -1024,7 +1059,7 @@ do
         tgFly:AddKeyPicker("FlyKey", { Default = "None", Mode = "Toggle", Text = "Fly", SyncToggleState = true })
         local depFly = gbLeft:AddDependencyBox()
         depFly:SetupDependencies({ { tgFly, true } })
-        depFly:AddSlider("FlySpeed", { Text = "Fly Speed", Default = S.player.flySpeed, Min = 20, Max = 320, Rounding = 0, Suffix = " st/s", Callback = function(v) S.player.flySpeed = v end })
+        depFly:AddSlider("FlySpeed", { Text = "Fly Speed", Default = math.clamp(tonumber(S.player.flySpeed) or 52, 20, 65), Min = 20, Max = 65, Rounding = 0, Suffix = " st/s", Callback = function(v) S.player.flySpeed = math.clamp(tonumber(v) or 52, 20, 65) end })
 
         local tgWs = gbLeft:AddToggle("WsEnabled", {
             Text = "Walk Speed", Default = S.player.wsEnabled,
@@ -1052,7 +1087,6 @@ do
             { "Inf stamina",      "infStamina" },
             { "No dash cooldown", "noDashCd" },
             { "Instant prompts",  "instantPrompts" },
-            { "Ctrl + click TP",  "clickTp" },
         })
 
         local tgHeal = gbRight:AddToggle("AutoHealItem", {
@@ -1087,7 +1121,7 @@ do
         })
         gbRight:AddToggle("TpDeath", {
             Text = "Return on Death", Default = S.player.tpBackOnDeath,
-            Tooltip = "Moves back to your last death position right after respawning",
+            Tooltip = "Safely glides back to your last death position right after respawning",
             Callback = function(v) S.player.tpBackOnDeath = v end,
         })
         bindFlags(gbRight, "PlayerProtection", "Protection", S.player, {
@@ -1397,9 +1431,27 @@ do
     end
     applyHideName(S.ui.hideName)
 
-    -- Always-on client guard policy; do not globally hold PlatformStand/noclip.
+    -- Always-on client guard & Safe Glide transit policy; do not allow legacy instant TP.
     local function enableAlwaysOnGuard()
         S.player.acReportGuard = true
+        S.ui.safeGlide = true
+        S.ui.groundedMovement = false
+        S.gather.glideNodes = true
+        S.ui.glideSpeed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 26, 65)
+        S.player.flySpeed = math.clamp(tonumber(S.player.flySpeed) or 52, 20, 65)
+        if S.farm.posMode == "Above" then
+            S.farm.posMode = "Below"
+            local ddPos = Library.Options and Library.Options.FarmPosMode
+            if ddPos and type(ddPos.SetValue) == "function" then ddPos:SetValue("Below") end
+        end
+        local slGlide = Library.Options and Library.Options.GlideSpeed
+        if slGlide and type(slGlide.SetValue) == "function" and slGlide.Value ~= S.ui.glideSpeed then
+            slGlide:SetValue(S.ui.glideSpeed)
+        end
+        local slFly = Library.Options and Library.Options.FlySpeed
+        if slFly and type(slFly.SetValue) == "function" and slFly.Value ~= S.player.flySpeed then
+            slFly:SetValue(S.player.flySpeed)
+        end
         local toggle = Library.Toggles and Library.Toggles.AcReportGuard
         if toggle and type(toggle.SetValue) == "function" then toggle:SetValue(true) end
         if type(ClientCtx.ensureNamecallHook) == "function" then ClientCtx.ensureNamecallHook() end

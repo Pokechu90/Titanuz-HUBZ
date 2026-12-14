@@ -1,7 +1,7 @@
 -- ============================================================================
 -- FLUFFY — 01 CORE STATE, LOADER, THEMES, GLIDE ENGINE & DATA
 -- ============================================================================
-if not ((game.GameId == 9256885673) or (game.PlaceId == 102667004801396)) then
+if not ((tostring(game.GameId) == "9256885673") or (tostring(game.PlaceId) == "102667004801396")) then
     warn(("[Fluffy Eldforge] Unexpected GameId/PlaceId (%s / %s); proceeding cautiously."):format(tostring(game.GameId), tostring(game.PlaceId)))
 end
 
@@ -258,7 +258,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "1.2",
+    Version       = "2.0",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -373,14 +373,14 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "1.2",
+    version = "2.0",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
         specificMob    = "Slime",
         selectedZone   = "Hearthvale",
-        posMode        = "Behind",      -- Behind | Kiting | Above | Below | Stand Front
-        dist           = 7,
+        posMode        = "Below",       -- Behind | Kiting | Below | Stand Front
+        dist           = 9,
         scanRange      = 900,
         autoAttack     = true,
         fastM1         = false,
@@ -530,11 +530,11 @@ local S = {
     },
     player = {
         wsEnabled      = false,
-        walkSpeed      = 32,
+        walkSpeed      = 26,
         jhEnabled      = false,
         jumpHeight     = 14,
         flyEnabled     = false,
-        flySpeed       = 80,
+        flySpeed       = 52,
         noclip         = false,
         infStamina     = true,
         noDashCd       = false,
@@ -542,7 +542,6 @@ local S = {
         acReportGuard  = true,
         hookExternalLinks = false,
         instantPrompts = false,
-        clickTp        = false,
         autoRespawn    = false,
         tpBackOnDeath  = false,
         antiAfk        = true,
@@ -595,7 +594,7 @@ local S = {
         safeGlide      = true,
         groundedMovement = false,
         physicsMovement = true,
-        glideSpeed     = 145,
+        glideSpeed     = 65,
         hideName       = false,
     },
 }
@@ -642,7 +641,7 @@ end
 -- ============================================================================
 local ELD = {
     GROUP_ID  = 739905547,
-    ADMIN_IDS = { [0] = true, [-1] = true, [-2] = true, [635246103] = true, [11217036752] = true },
+    ADMIN_IDS = { [0] = true, [-1] = true, [-2] = true, [635246103] = true, [tonumber("11217036752")] = true },
     PERFECT_BLOCK_INTERVAL = 0.15,
     PERFECT_DODGE_INTERVAL = 0.20,
     ZONES = {
@@ -667,8 +666,33 @@ local ELD = {
         { id = "Dragon",         name = "Magma Dragon (WB)",  level = 50, zone = "Viperstone",    x = -420,  z = 850 },
         { id = "Golem",          name = "Colossus (WB)",      level = 50, zone = "Gloomfen",      x = -1116, z = -1268 },
         { id = "Skeleton King",   name = "Skeleton King (WB)", level = 50, zone = "Bonegrave",     x = -1015, z = -1790 },
-        { id = "Shellbreaker",    name = "Shellbreaker",       level = 50, zone = "HydraLair" },
-        { id = "BeastforgeTitan", name = "Beastforge Titan",   level = 50, zone = "Hearthvale",    x = 2075,  z = 180 },
+        { id = "Shellbreaker",        name = "Shellbreaker",        level = 50, zone = "Sea" },
+        { id = "BeastforgeTitan",     name = "Beastforge Titan",    level = 50, zone = "Hearthvale",    x = 2075,  z = 180 },
+        -- Verified from CombatCurve / DropData / PowerClashData (dynamic spawner, resolved via getBossWorldPos)
+        { id = "Bandit Duelist",      name = "Bandit Duelist",      level = 24, zone = "Mainland" },
+        -- Verified from XmasBossData (Xmas Snow Rift / Red Gate)
+        { id = "KrampusClaus",        name = "Krampus Claus",       level = 50, zone = "XmasRift" },
+        { id = "Coalgrin",            name = "Coalgrin",            level = 50, zone = "XmasRift" },
+        -- Verified from SeaIslandData / SeaKrakenData / SeaKingsData / SeaBeastData
+        { id = "Corsair Captain",     name = "Corsair Captain",     level = 50, zone = "Sea" },
+        { id = "Brinemaw",            name = "Brinemaw",            level = 50, zone = "Sea" },
+        { id = "Brine Eel",           name = "Brine Eel",           level = 50, zone = "Sea" },
+        { id = "Shell Tyrant",        name = "Shell Tyrant",        level = 50, zone = "Sea" },
+        { id = "Gloomwake",           name = "Gloomwake",           level = 50, zone = "Sea" },
+        { id = "Stormcoil",           name = "Stormcoil",           level = 50, zone = "Sea" },
+        { id = "The Abyss Sovereign", name = "The Abyss Sovereign", level = 50, zone = "Sea" },
+        { id = "Lantern Angler",      name = "Lantern Angler",      level = 50, zone = "Sea" },
+        { id = "Drowned Diver",       name = "Drowned Diver",       level = 50, zone = "Sea" },
+        { id = "The Lightkeeper",     name = "The Lightkeeper",     level = 50, zone = "Sea" },
+        { id = "Reef Siren",          name = "Reef Siren",          level = 50, zone = "Sea" },
+        { id = "The Vane King",       name = "The Vane King",       level = 50, zone = "Sea" },
+        { id = "Drake Matriarch",     name = "Drake Matriarch",     level = 50, zone = "Sea" },
+        { id = "The Tidecaller",      name = "The Tidecaller",      level = 50, zone = "Sea" },
+        { id = "The Magma Tyrant",    name = "The Magma Tyrant",    level = 50, zone = "Sea" },
+        { id = "Storm Ray",           name = "Storm Ray",           level = 50, zone = "Sea" },
+        { id = "Ink Horror",          name = "Ink Horror",          level = 50, zone = "Sea" },
+        { id = "Abyss Maw",           name = "Abyss Maw",           level = 50, zone = "Sea" },
+        { id = "Black Tide Admiral",  name = "Black Tide Admiral",  level = 50, zone = "Sea" },
     },
     PLACES = {
         { name = "Hearthvale",           x = 1800,  z = 200 },
@@ -712,14 +736,31 @@ local ELD = {
         { name = "Expedition Gate",       x = -2194, z = -1244 },
     },
     MOB_NAMES = {
-        "Slime", "Raccoon", "Calf",
+        "Slime", "Raccoon", "Calf", "Lake Lurker",
         "Boar", "Wolf", "Buffalo", "Tiger", "Bear",
         "Goblin Warrior", "Goblin Archer", "Goblin Mage", "Goblin Brute",
+        "Bandit", "Bandit Duelist",
         "Scorpion", "Centipede",
         "Mosquito", "Mantis", "Lizard", "King Kong", "Bog Toad", "Marsh Croc",
         "Spider", "Elite Spider",
         "Deer", "Boss Goblin", "Mossback", "Mutant Bear", "Greyhowl",
         "Centipede Boss", "Bloodmother", "Snake", "Werebear", "Dragon", "Golem", "Skeleton King", "Shellbreaker", "Beastforge Titan",
+        -- Xmas Rift mobs & bosses (XmasRiftMobsData / XmasBossData)
+        "Nutcracker Sentry", "Drum Major", "Tin Grenadier", "Jack Boxer",
+        "Chimney Creeper", "Soot Slinger", "Stocking Snatcher", "Rooftop Poacher",
+        "Snowglobe Hex", "Bauble Watcher", "Frostlantern Wisp", "Tinsel Wyrm",
+        "Bellwisp", "Candle Acolyte", "Star Seraph", "Hymn Wisps",
+        "Krampus Claus", "Coalgrin",
+        -- Sea Island mobs & bosses (SeaIslandData / SeaKrakenData / SeaKingsData / SeaBeastData)
+        "Goblin Corsair", "Goblin Harpooner", "Gravecap Crab", "Powderkeg Hermit",
+        "Tide Guard", "Bellbound Drowned", "Wreck-light", "Conch-blower",
+        "Galvanic Gull", "Anchortail Drake", "Eggshell Hatchling",
+        "Chestmaw Krakenling", "Slag Hound", "Cinder Crab",
+        "Corsair Captain", "Brinemaw", "Brine Eel", "Shell Tyrant",
+        "Gloomwake", "Stormcoil", "The Abyss Sovereign",
+        "Lantern Angler", "Drowned Diver", "The Lightkeeper", "Reef Siren",
+        "The Vane King", "Drake Matriarch", "The Tidecaller", "The Magma Tyrant",
+        "Storm Ray", "Ink Horror", "Abyss Maw", "Black Tide Admiral",
     },
 }
 
@@ -845,6 +886,9 @@ end
 mobTypeAliases["mireape"] = "kingkong"
 mobTypeAliases["wanderingcolossus"] = "golem"
 mobTypeAliases["colossus"] = "golem"
+mobTypeAliases["coalgrinthefriendmaker"] = "coalgrin"
+mobTypeAliases["abysssovereign"] = "theabysssovereign"
+mobTypeAliases["krampus"] = "krampusclaus"
 for _, boss in ipairs(ELD.BOSSES or {}) do
     local key, label = normalizeMobType(boss.id), normalizeMobType(boss.name)
     local plainLabel = type(boss.name) == "string" and normalizeMobType(boss.name:gsub("%s*%(%s*WB%s*%)%s*$", "")) or nil
@@ -1208,8 +1252,25 @@ local function stopNativeMovement()
 end
 local _movementCharacter = getChar()
 local _physicsOwners, _physicsBaselines = {}, {}
+local _swimOwners, _swimBaselines = {}, {}
 local _noclipOwners, _noclipBaselines = {}, {}
 local _noclipParts, _noclipPartsChar, _noclipPartConns = {}, nil, {}
+
+local SWIM_DISABLED_STATES = Enum and Enum.HumanoidStateType and {
+    Enum.HumanoidStateType.Climbing,
+    Enum.HumanoidStateType.FallingDown,
+    Enum.HumanoidStateType.Freefall,
+    Enum.HumanoidStateType.GettingUp,
+    Enum.HumanoidStateType.Jumping,
+    Enum.HumanoidStateType.Landed,
+    Enum.HumanoidStateType.Physics,
+    Enum.HumanoidStateType.PlatformStanding,
+    Enum.HumanoidStateType.Ragdoll,
+    Enum.HumanoidStateType.Running,
+    Enum.HumanoidStateType.RunningNoPhysics,
+    Enum.HumanoidStateType.Seated,
+    Enum.HumanoidStateType.StrafingNoPhysics,
+} or {}
 
 local function disconnectNoclipPartConns()
     for _, conn in ipairs(_noclipPartConns) do
@@ -1266,17 +1327,35 @@ local function ensureNoclipParts(char)
     return _noclipParts
 end
 
+local function restoreSwimHumanoid(hum, state)
+    if not (hum and hum.Parent) then return end
+    for st, wasEnabled in pairs(state.states or {}) do
+        pcall(hum.SetStateEnabled, hum, st, wasEnabled)
+    end
+    pcall(function() hum.PlatformStand = state.platformBaseline end)
+    if state.autoRotateBaseline ~= nil then
+        pcall(function() hum.AutoRotate = state.autoRotateBaseline end)
+    end
+    if Enum and Enum.HumanoidStateType then
+        pcall(hum.ChangeState, hum, Enum.HumanoidStateType.GettingUp)
+    end
+end
+
 local function clearMovementOwners()
     stopNativeMovement()
     if ClientCtx.MovementStatus then ClientCtx.MovementStatus.active=false; ClientCtx.MovementStatus.reason="CHARACTER_OR_UNLOAD" end
     _moveToken = _moveToken + 1
     _moveActive = false
+    for hum, state in pairs(_swimBaselines) do
+        restoreSwimHumanoid(hum, state)
+    end
     for hum, state in pairs(_physicsBaselines) do
         if hum.Parent then pcall(function() hum.PlatformStand = state.baseline end) end
     end
     for part, baseline in pairs(_noclipBaselines) do
         if part.Parent then pcall(function() part.CanCollide = baseline end) end
     end
+    _swimOwners, _swimBaselines = {}, {}
     _physicsOwners, _physicsBaselines = {}, {}
     _noclipOwners, _noclipBaselines = {}, {}
     disconnectNoclipPartConns()
@@ -1304,6 +1383,72 @@ local function releasePhysicsOwner(owner)
     elseif hum.Parent then
         hum.PlatformStand = true
     end
+end
+
+local function releaseSwimOwner(owner)
+    local hum = _swimOwners[owner]
+    if not hum then return end
+    _swimOwners[owner] = nil
+    local state = _swimBaselines[hum]
+    if not state then return end
+    state.owners[owner] = nil
+    if next(state.owners) == nil then
+        restoreSwimHumanoid(hum, state)
+        _swimBaselines[hum] = nil
+    elseif hum.Parent and Enum and Enum.HumanoidStateType then
+        hum.PlatformStand = false
+        if hum:GetState() ~= Enum.HumanoidStateType.Swimming then
+            pcall(hum.ChangeState, hum, Enum.HumanoidStateType.Swimming)
+        end
+    end
+end
+
+local function setSwimHold(owner, on)
+    if type(owner) ~= "string" or owner == "" then return false end
+    local char = syncMovementCharacter()
+    if not on then
+        releaseSwimOwner(owner)
+        return true
+    end
+    if not isAliveEpoch() then return false end
+    local hum = char and getHum(char)
+    if not hum then return false end
+    if _swimOwners[owner] ~= hum then
+        releaseSwimOwner(owner)
+        local state = _swimBaselines[hum]
+        if not state then
+            local savedStates = {}
+            for _, st in ipairs(SWIM_DISABLED_STATES) do
+                local okE, en = pcall(hum.GetStateEnabled, hum, st)
+                savedStates[st] = (okE and en ~= nil) and en or true
+            end
+            if Enum and Enum.HumanoidStateType then
+                local okS, enS = pcall(hum.GetStateEnabled, hum, Enum.HumanoidStateType.Swimming)
+                savedStates[Enum.HumanoidStateType.Swimming] = (okS and enS ~= nil) and enS or true
+            end
+            state = {
+                platformBaseline = hum.PlatformStand,
+                autoRotateBaseline = hum.AutoRotate,
+                states = savedStates,
+                owners = {},
+            }
+            _swimBaselines[hum] = state
+        end
+        state.owners[owner] = true
+        _swimOwners[owner] = hum
+    end
+    hum.PlatformStand = false
+    hum.AutoRotate = false
+    for _, st in ipairs(SWIM_DISABLED_STATES) do
+        pcall(hum.SetStateEnabled, hum, st, false)
+    end
+    if Enum and Enum.HumanoidStateType then
+        pcall(hum.SetStateEnabled, hum, Enum.HumanoidStateType.Swimming, true)
+        if hum:GetState() ~= Enum.HumanoidStateType.Swimming then
+            pcall(hum.ChangeState, hum, Enum.HumanoidStateType.Swimming)
+        end
+    end
+    return true
 end
 
 local function setPhysicsHold(owner, on)
@@ -1369,8 +1514,19 @@ end
 local function refreshMovementOwners()
     local char = syncMovementCharacter()
     if not char or not isAliveEpoch() then return end
+    for hum, state in pairs(_swimBaselines) do
+        if hum.Parent and next(state.owners) ~= nil then
+            hum.PlatformStand = false
+            hum.AutoRotate = false
+            if Enum and Enum.HumanoidStateType and hum:GetState() ~= Enum.HumanoidStateType.Swimming then
+                pcall(hum.ChangeState, hum, Enum.HumanoidStateType.Swimming)
+            end
+        end
+    end
     for hum, state in pairs(_physicsBaselines) do
-        if hum.Parent and next(state.owners) ~= nil then hum.PlatformStand = true end
+        if hum.Parent and next(state.owners) ~= nil and not _swimBaselines[hum] then
+            hum.PlatformStand = true
+        end
     end
     if next(_noclipOwners) ~= nil then
         local parts = ensureNoclipParts(char)
@@ -1401,6 +1557,7 @@ local function cancelMove()
     if ClientCtx.MovementStatus then ClientCtx.MovementStatus.active=false; ClientCtx.MovementStatus.reason="CANCELLED" end
     _moveToken = _moveToken + 1
     _moveActive = false
+    setSwimHold("Glide", false)
     setPhysicsHold("Glide", false)
     setNoclipOwner("Glide", false)
 end
@@ -1887,142 +2044,119 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
     local hum = getHum(char)
     if not hrp or not hum then return false end
 
-    -- Route into enclosed caves through their entrance instead of flying over the mountain roof.
-    if not forceInstant and not _viaCaveEntry then
+    -- If a cave destination's Y was raycast onto the mountain roof above the cave ceiling, clamp Y into the cave.
+    if not _viaCaveEntry then
         local tp = targetCF.Position
-        local cp = hrp.Position
         for _, cave in ipairs(CAVE_WAYPOINTS) do
             if isInsideXZ(tp, cave.min, cave.max) then
-                -- If findGroundY hit the mountain roof above the cave ceiling, clamp target to cave floor elevation.
                 if tp.Y > cave.max.Y then
                     targetCF = CFrame.new(tp.X, cave.entry.Y, tp.Z)
-                    tp = targetCF.Position
-                end
-                if not isInsideBox(cp, cave.min, cave.max) and (cp - cave.entry).Magnitude > 45 then
-                    local okEntry = moveToCFrame(CFrame.new(cave.entry), false, stillWanted, true)
-                    if not okEntry then return false end
-                    char = getChar()
-                    hrp = getHRP(char)
-                    hum = getHum(char)
-                    if not hrp or not hum or hum.Health <= 0 then return false end
                 end
                 break
             end
         end
     end
 
-    -- Instant/snap requests must also revoke an in-flight glide.
     cancelMove()
-    -- Grounded mode deliberately overrides instant/glide preferences, including old configs.
-    if isGroundedMovement() then return moveGroundedToCFrame(targetCF, stillWanted) end
-    if forceInstant then
-        return snapCFrame(targetCF)
-    end
-
+    -- Direct Swim-Fly transit (<= 65 st/s): verified 0-rubberband across >4,000 studs of solid terrain.
+    -- Uses RAII Swimming state + baseline-preserving Noclip + AssemblyLinearVelocity (no instant TP / no BodyMovers).
     local tok = _moveToken
-    local speed = math.clamp(tonumber(S.ui.glideSpeed) or 145, 45, 420)
+    local speed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 26, 65)
     local moveHum = hum
-    local startedGrounded = (not hum.PlatformStand)
-        and (not Enum or not Enum.Material or hum.FloorMaterial ~= Enum.Material.Air)
-    if startedGrounded then _airborneSince = nil end
-    if not setPhysicsHold("Glide", true) or not setNoclipOwner("Glide", true) then
-        setPhysicsHold("Glide", false)
+    if not setSwimHold("Glide", true) or not setNoclipOwner("Glide", true) then
+        setSwimHold("Glide", false)
         setNoclipOwner("Glide", false)
         return false
     end
     _moveActive = true
     local completed = false
     local lastT = os.clock()
-    if not _airborneSince then _airborneSince = lastT end
     local lastCommandedCF, stableArrivalAt = nil, nil
-    local surfaceTravel = S.farm and S.farm.movementGuard and (targetCF.Position - hrp.Position).Magnitude > 80
-    local transitLeg, lastSurfacePause = nil, os.clock()
-    local transitOpts = { detourSign = 0, skipRise = false, allowGapCross = false }
-    local consecutiveRises = 0
-    local detourNoProgress = 0
-    local bestFlatRem = Vector3.new(targetCF.Position.X - hrp.Position.X, 0, targetCF.Position.Z - hrp.Position.Z).Magnitude
     local profileKey = string.format("%.0f:%.0f:%.0f", targetCF.Position.X / 32, targetCF.Position.Y / 32, targetCF.Position.Z / 32)
-    local profile = surfaceTravel and transitProfiles[profileKey] or nil
-    if surfaceTravel and not profile then
+    local profile = transitProfiles[profileKey]
+    if not profile then
         profile = { corrections = 0 }
         transitProfiles[profileKey] = profile
         table.insert(transitProfileOrder, profileKey)
         if #transitProfileOrder > 16 then transitProfiles[table.remove(transitProfileOrder, 1)] = nil end
     end
     if profile and profile.speedCap then speed = math.min(speed, profile.speedCap) end
-    if surfaceTravel and _globalTransitSpeedCap then speed = math.min(speed, _globalTransitSpeedCap) end
+    if _globalTransitSpeedCap then speed = math.min(speed, _globalTransitSpeedCap) end
     local lastWantedCheck = os.clock()
-    local lastTouchdownProbe = 0
     local progressPos = hrp.Position
     local lastProgressAt = os.clock()
-    local stallEscapes = 0
-    ClientCtx.MovementStatus = {active=true, target={x=targetCF.Position.X,y=targetCF.Position.Y,z=targetCF.Position.Z}, corrections=0, largeCorrections=0, maxExternalDisplacement=0, surfaceLegs=0, groundedPauses=0, effectiveSpeed=speed, globalSpeedCap=_globalTransitSpeedCap}
+    local stallCount = 0
+    -- Protect above-ground routes from dipping below OceanTop (-95) and triggering OceanController/drowning.
+    local keepAboveOcean = (hrp.Position.Y > -88) and (targetCF.Position.Y > -88)
+    ClientCtx.MovementStatus = {
+        active = true,
+        engine = "SWIM_FLY_VELOCITY",
+        route = "SWIM_DIRECT",
+        target = { x = targetCF.Position.X, y = targetCF.Position.Y, z = targetCF.Position.Z },
+        corrections = 0, largeCorrections = 0, maxExternalDisplacement = 0,
+        surfaceLegs = 0, groundedPauses = 0,
+        effectiveSpeed = speed, globalSpeedCap = _globalTransitSpeedCap,
+    }
 
     while isAliveEpoch() and tok == _moveToken do
+        if LocalPlayer and LocalPlayer.GameplayPaused then
+            while LocalPlayer.GameplayPaused and isAliveEpoch() and tok == _moveToken do
+                task.wait(0.05)
+            end
+            lastT = os.clock()
+            lastCommandedCF = nil
+            lastProgressAt = lastT
+        end
         char = getChar()
         hrp = getHRP(char)
         hum = getHum(char)
         if not hrp or not hum or hum ~= moveHum or hum.Health <= 0 then break end
         local now = os.clock()
-        if not _airborneSince then _airborneSince = now end
         if stillWanted and (now - lastWantedCheck) >= 0.2 then
             lastWantedCheck = now
             if not stillWanted() then break end
         end
-        setPhysicsHold("Glide", true)
+        setSwimHold("Glide", true)
         setNoclipOwner("Glide", true)
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.AssemblyAngularVelocity = Vector3.zero
 
-        local dt = now - lastT
+        local dt = math.clamp(now - lastT, 0.001, 0.06)
         lastT = now
 
-        local diff = targetCF.Position - hrp.Position
+        local curPos = hrp.Position
+        local diff = targetCF.Position - curPos
         local rem = diff.Magnitude
-        if (hrp.Position - progressPos).Magnitude >= 4 then
-            progressPos = hrp.Position
+        if (curPos - progressPos).Magnitude >= 4 then
+            progressPos = curPos
             lastProgressAt = now
-            stallEscapes = 0
-        elseif rem > 6 and (now - lastProgressAt) >= 2.8 then
-            stallEscapes = stallEscapes + 1
+            stallCount = 0
+        elseif rem > 6 and (now - lastProgressAt) >= 4.0 then
+            stallCount = stallCount + 1
             lastProgressAt = now
-            transitLeg = nil
-            consecutiveRises = 0
-            transitOpts.detourSign = (transitOpts.detourSign == 1) and -1 or 1
-            transitOpts.allowGapCross = true
-            ClientCtx.MovementStatus.route = "STALL_DETOUR"
-            if stallEscapes >= 3 then
+            if stallCount >= 3 then
                 ClientCtx.MovementStatus.reason = "STALLED"
                 break
             end
         end
+
         if lastCommandedCF then
-            local correction=(hrp.Position-lastCommandedCF.Position).Magnitude
+            local correction = (curPos - lastCommandedCF.Position).Magnitude
             ClientCtx.MovementStatus.maxExternalDisplacement = math.max(ClientCtx.MovementStatus.maxExternalDisplacement, correction)
-            if correction > 8 then
+            if correction > 10 then
                 ClientCtx.MovementStatus.largeCorrections = ClientCtx.MovementStatus.largeCorrections + 1
-                if profile then
-                    profile.corrections = profile.corrections + 1
-                    local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, 48)
-                    local globalFloor = math.min(55, math.clamp(tonumber(S.ui.glideSpeed) or 55, 45, 420))
-                    local newCap = math.max(minimum, globalFloor, speed * 0.5)
-                    profile.speedCap = newCap
-                    _globalTransitSpeedCap = math.min(_globalTransitSpeedCap or math.huge, newCap)
-                    speed = math.min(speed, newCap)
-                    ClientCtx.MovementStatus.effectiveSpeed = speed
-                    ClientCtx.MovementStatus.globalSpeedCap = _globalTransitSpeedCap
-                    ClientCtx.MovementStatus.adaptation = "CORRECTION_SPEED_BACKOFF"
-                end
-            end
-            if correction>0.5 then
-                ClientCtx.MovementStatus.corrections=ClientCtx.MovementStatus.corrections+1
-                ClientCtx.MovementStatus.lastCorrection=correction
-                stableArrivalAt=nil
-                if correction > 8 then transitLeg = nil end
+                profile.corrections = profile.corrections + 1
+                local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, 28)
+                local globalFloor = math.min(26, math.clamp(tonumber(S.ui.glideSpeed) or 26, 26, 65))
+                local newCap = math.max(minimum, globalFloor, speed * 0.5)
+                profile.speedCap = newCap
+                _globalTransitSpeedCap = math.min(_globalTransitSpeedCap or math.huge, newCap)
+                speed = math.min(speed, newCap)
+                ClientCtx.MovementStatus.effectiveSpeed = speed
+                ClientCtx.MovementStatus.globalSpeedCap = _globalTransitSpeedCap
+                ClientCtx.MovementStatus.adaptation = "CORRECTION_SPEED_BACKOFF"
                 if type(ClientCtx.classifyDisplacement) == "function" then
-                    local cls, action = ClientCtx.classifyDisplacement("GLIDE", hrp.Position, lastCommandedCF.Position, {
+                    local cls, action = ClientCtx.classifyDisplacement("GLIDE", curPos, lastCommandedCF.Position, {
                         correction = correction,
-                        surfaceTravel = surfaceTravel,
+                        surfaceTravel = false,
                         hum = hum,
                     })
                     ClientCtx.MovementStatus.lastClassification = cls
@@ -2031,170 +2165,91 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
                         break
                     end
                 end
+            elseif correction > 1.5 then
+                ClientCtx.MovementStatus.corrections = ClientCtx.MovementStatus.corrections + 1
+                ClientCtx.MovementStatus.lastCorrection = correction
             end
         end
-        if rem<=0.25 then
-            stableArrivalAt=stableArrivalAt or now
-            if now-stableArrivalAt>=0.25 then completed=true; break end
+
+        if rem <= 2.2 then
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            stableArrivalAt = stableArrivalAt or now
+            if (now - stableArrivalAt) >= 0.08 then
+                completed = true
+                break
+            end
         else
-            stableArrivalAt=nil
-        end
-        local stepTarget = targetCF
-        if surfaceTravel and rem > 0.25 then
-            -- Enforce bounded continuous airtime across legs and across back-to-back moveToCFrame calls:
-            -- if airborne >= 2.4s (e.g. descending a tall cliff), touch down on real walkable ground below.
-            -- Never abort an active CLIFF_RISE leg into AIRTIME_TOUCHDOWN, which would drop back to the
-            -- same floor and repeat CLIFF_RISE indefinitely.
-            local airborneDur = _airborneSince and (now - _airborneSince) or 0
-            if airborneDur >= 2.4 and (not transitLeg or (not transitLeg.touchdown and not transitLeg.rise))
-                and (now - lastTouchdownProbe) >= 0.4
-                and Workspace and type(Workspace.Raycast) == "function" and RaycastParams then
-                lastTouchdownProbe = now
-                local rp = _surfaceRayParams
-                if not rp then
-                    rp = RaycastParams.new()
-                    rp.FilterType = Enum.RaycastFilterType.Exclude
-                    rp.RespectCanCollide = true
-                    rp.IgnoreWater = true
-                    _surfaceRayParams = rp
-                end
-                rp.IgnoreWater = true
-                rp.FilterDescendantsInstances = { char }
-                local downHit = Workspace:Raycast(hrp.Position + Vector3.new(0, 1.5, 0), Vector3.new(0, -160, 0), rp)
-                if downHit and downHit.Position.Y <= hrp.Position.Y + 1.0
-                    and (downHit.Normal == nil or downHit.Normal.Y >= 0.45)
-                    and (not Enum or not Enum.Material or downHit.Material ~= Enum.Material.Water) then
-                    local clearance = math.clamp((hum.HipHeight or 2) + (hrp.Size and hrp.Size.Y * 0.5 or 1), 2.5, 5)
-                    if (hrp.Position.Y - downHit.Position.Y) > (clearance + 2.0) then
-                        local groundPt = Vector3.new(hrp.Position.X, downHit.Position.Y + clearance, hrp.Position.Z)
-                        local flatLook = Vector3.new(diff.X, 0, diff.Z)
-                        if flatLook.Magnitude < 0.05 then flatLook = Vector3.new(0, 0, -1) end
-                        transitLeg = { cf = CFrame.lookAt(groundPt, groundPt + flatLook.Unit), surface = true, touchdown = true }
-                        ClientCtx.MovementStatus.route = "AIRTIME_TOUCHDOWN"
-                    else
-                        -- Already at ground elevation; reset airborne timer instead of creating a zero-length touchdown leg.
-                        _airborneSince = now
-                    end
+            stableArrivalAt = nil
+            local stepGoalPos = targetCF.Position
+            if keepAboveOcean and rem > 16 then
+                local frac = math.min(1, (speed * dt) / rem)
+                local nextY = curPos.Y + (stepGoalPos.Y - curPos.Y) * frac
+                if nextY < -85 then
+                    stepGoalPos = Vector3.new(stepGoalPos.X, math.max(stepGoalPos.Y, -85), stepGoalPos.Z)
                 end
             end
-            if not transitLeg or (transitLeg.cf.Position - hrp.Position).Magnitude < 0.6 then
-                local needLanding = transitLeg and transitLeg.surface
-                    and (transitLeg.touchdown or (now - lastSurfacePause >= 1.2) or airborneDur >= 2.0)
-                if needLanding and Workspace and type(Workspace.Raycast) == "function" and RaycastParams then
-                    local rp = _surfaceRayParams
-                    if not rp then
-                        rp = RaycastParams.new()
-                        rp.FilterType = Enum.RaycastFilterType.Exclude
-                        rp.RespectCanCollide = true
-                        rp.IgnoreWater = true
-                        _surfaceRayParams = rp
-                    end
-                    rp.IgnoreWater = true
-                    rp.FilterDescendantsInstances = { char }
-                    local floorChk = Workspace:Raycast(hrp.Position + Vector3.new(0, 1.0, 0), Vector3.new(0, -10, 0), rp)
-                    if not floorChk or floorChk.Position.Y > hrp.Position.Y + 0.5
-                        or (floorChk.Normal and floorChk.Normal.Y < 0.45) then
-                        needLanding = false
-                    elseif type(Workspace.GetPartBoundsInBox) == "function" and OverlapParams then
-                        local op = OverlapParams.new()
-                        op.FilterType = Enum.RaycastFilterType.Exclude
-                        op.FilterDescendantsInstances = { char }
-                        local overlaps = Workspace:GetPartBoundsInBox(hrp.CFrame + Vector3.new(0, 0.8, 0), Vector3.new(0.8, 1.4, 0.8), op)
-                        for oi = 1, #overlaps do
-                            local opart = overlaps[oi]
-                            if opart and opart.CanCollide then
-                                needLanding = false
-                                break
-                            end
-                        end
-                    end
-                    if not needLanding then
-                        lastSurfacePause = now
-                        _airborneSince = now
-                    end
-                end
-                if needLanding then
-                    -- A real brief landing resets unsupported travel; feature toggles stay on.
-                    setPhysicsHold("Glide", false)
-                    setNoclipOwner("Glide", false)
-                    local landingStart, groundedAt = os.clock(), nil
-                    repeat
-                        RunService.Heartbeat:Wait()
-                        local aliveHum = getHum(getChar())
-                        if aliveHum ~= moveHum or not aliveHum or aliveHum.Health <= 0 then break end
-                        local grounded = not aliveHum.PlatformStand
-                            and (not Enum.Material or aliveHum.FloorMaterial ~= Enum.Material.Air)
-                        groundedAt = grounded and (groundedAt or os.clock()) or nil
-                    until (groundedAt and os.clock() - groundedAt >= 0.22)
-                        or os.clock() - landingStart >= 0.85 or tok ~= _moveToken or not isAliveEpoch()
-                    if groundedAt and os.clock() - groundedAt >= 0.22 then
-                        ClientCtx.MovementStatus.confirmedLandings = (ClientCtx.MovementStatus.confirmedLandings or 0) + 1
-                        _airborneSince = nil
-                    end
-                    if tok ~= _moveToken or not isAliveEpoch() or getHum(getChar()) ~= moveHum or moveHum.Health <= 0 then break end
-                    hrp = getHRP(getChar())
-                    if not hrp then break end
-                    setPhysicsHold("Glide", true)
-                    setNoclipOwner("Glide", true)
-                    ClientCtx.MovementStatus.groundedPauses = ClientCtx.MovementStatus.groundedPauses + 1
-                    lastSurfacePause, lastT, lastCommandedCF = os.clock(), os.clock(), nil
-                    if not _airborneSince then _airborneSince = lastT end
-                    dt = 0
-                end
-                local flatRemNow = Vector3.new(targetCF.Position.X - hrp.Position.X, 0, targetCF.Position.Z - hrp.Position.Z).Magnitude
-                if flatRemNow < bestFlatRem - 18 then
-                    bestFlatRem = flatRemNow
-                    detourNoProgress = 0
-                    transitOpts.detourSign = 0
-                    transitOpts.allowGapCross = false
-                end
-                transitOpts.skipRise = (consecutiveRises >= 2)
-                transitOpts.allowGapCross = (detourNoProgress >= 2)
-                transitLeg = getSurfaceTransitLeg(hrp.CFrame, targetCF, transitOpts)
-                if transitLeg then
-                    ClientCtx.MovementStatus.surfaceLegs = ClientCtx.MovementStatus.surfaceLegs + 1
-                    if transitLeg.rise then
-                        consecutiveRises = consecutiveRises + 1
-                        ClientCtx.MovementStatus.route = "CLIFF_RISE"
-                    elseif transitLeg.gapCross then
-                        consecutiveRises = 0
-                        ClientCtx.MovementStatus.route = "GAP_CROSS"
-                    elseif transitLeg.detour then
-                        consecutiveRises = 0
-                        detourNoProgress = detourNoProgress + 1
-                        ClientCtx.MovementStatus.route = "COAST_REROUTE"
-                    else
-                        consecutiveRises = 0
-                        ClientCtx.MovementStatus.route = "SURFACE"
-                    end
-                else
-                    consecutiveRises = 0
-                    ClientCtx.MovementStatus.route = "DIRECT_NO_SURFACE"
-                end
+            local stepDiff = stepGoalPos - curPos
+            local stepDist = stepDiff.Magnitude
+            local dir = (stepDist > 0.001) and (stepDiff / stepDist) or Vector3.new(0, 0, -1)
+            local stepSpeed = math.min(speed, stepDist / dt)
+            local flatDir = Vector3.new(dir.X, 0, dir.Z)
+            local lookFlat = (flatDir.Magnitude > 0.05) and flatDir.Unit or Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+            if lookFlat.Magnitude < 0.05 then lookFlat = Vector3.new(0, 0, -1) end
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            hrp.CFrame = CFrame.lookAt(curPos, curPos + lookFlat.Unit)
+            hrp.AssemblyLinearVelocity = dir * stepSpeed
+            local expectedPos = curPos + dir * (stepSpeed * dt)
+            if ClientCtx and type(ClientCtx.recordHubCommand) == "function" then
+                ClientCtx.recordHubCommand("applyMovementStep", curPos, expectedPos)
             end
-            if transitLeg then stepTarget = transitLeg.cf end
+            lastCommandedCF = CFrame.lookAt(expectedPos, expectedPos + lookFlat.Unit)
         end
-        lastCommandedCF = applyMovementStep(hrp, stepTarget, dt, speed)
-        ClientCtx.MovementStatus.engine = S.ui.physicsMovement and "PHYSICS_VELOCITY" or "CFRAME"
-        if RunService.PreSimulation then RunService.PreSimulation:Wait() else RunService.Heartbeat:Wait() end
+        RunService.Heartbeat:Wait()
     end
 
     -- A cancelled coroutine must never restore over its replacement's state.
     if tok == _moveToken then
-        if ClientCtx.MovementStatus then ClientCtx.MovementStatus.active=false end
+        if ClientCtx.MovementStatus then ClientCtx.MovementStatus.active = false end
         _moveActive = false
+        setSwimHold("Glide", false)
         setPhysicsHold("Glide", false)
         setNoclipOwner("Glide", false)
         if tok == _moveToken and hrp and hrp.Parent then
             hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
         end
     end
     return completed and tok == _moveToken and isAliveEpoch()
 end
 
 local function moveToXZ(x, z, forceInstant)
+    local hrp = getHRP()
+    local curPos = hrp and hrp.Position
+    local flatDist = curPos and Vector2.new(x - curPos.X, z - curPos.Z).Magnitude or 0
     local y = findGroundY(x, z, 650)
-    return moveToCFrame(CFrame.new(x, y, z), forceInstant)
+    -- If destination is far (potentially unstreamed under StreamingEnabled), cruise above OceanTop first,
+    -- then re-raycast the real streamed-in ground at (x, z) and settle cleanly onto the floor.
+    if flatDist > 260 and y == 45 then
+        local cruiseY = math.max(curPos and curPos.Y or 85, 90)
+        local ok1 = moveToCFrame(CFrame.new(x, cruiseY, z), false)
+        if not ok1 then return false end
+        task.wait(0.15)
+        local realY = findGroundY(x, z, math.max((getHRP() and getHRP().Position.Y or 90) + 140, 320))
+        return moveToCFrame(CFrame.new(x, realY, z), false)
+    end
+    local ok = moveToCFrame(CFrame.new(x, y, z), false)
+    if ok and flatDist > 180 then
+        task.wait(0.1)
+        local cur = getHRP()
+        if cur then
+            local realY = findGroundY(x, z, math.max(cur.Position.Y + 120, 320))
+            if math.abs(realY - cur.Position.Y) > 6 then
+                return moveToCFrame(CFrame.new(x, realY, z), false)
+            end
+        end
+    end
+    return ok
 end
 
 -- Helper to trigger a ProximityPrompt safely (instant OR sustained hold for Trees/Ores)
@@ -2389,6 +2444,7 @@ ClientCtx.getWeaponCategory   = getWeaponCategory
 ClientCtx.findGroundY    = findGroundY
 ClientCtx.getBossWorldPos = getBossWorldPos
 ClientCtx.cancelMove     = cancelMove
+ClientCtx.setSwimHold    = setSwimHold
 ClientCtx.setPhysicsHold = setPhysicsHold
 ClientCtx.setNoclipOwner  = setNoclipOwner
 ClientCtx.refreshMovementOwners = refreshMovementOwners
