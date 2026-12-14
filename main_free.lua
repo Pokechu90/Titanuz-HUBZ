@@ -521,7 +521,7 @@ local S = {
         relicsDrops    = true,
         scanRange      = 1500,
         glideNodes     = true,
-        mineArea       = "All Areas", -- All Areas | Current Area | Glimmerdeep Cavern | Silvervein Mine | Goblin Warrens | Hearthvale East | Gloomfen North | Fangwood Ridge | Hearthvale
+        mineArea       = "All Areas", -- All Areas | Current Area | Glimmerdeep Cavern | Glimmerdeep + Gloomfen | Silvervein Mine | Goblin Warrens | Hearthvale East | Gloomfen North | Fangwood Ridge | Hearthvale
         mineAreaRadius = 220,
         mineAnchorPos  = nil,
         autoUpgradeTools = false,
@@ -14479,10 +14479,10 @@ do (function()
         ["Copper Ore"] = { Vector3.new(1807, -76, -447), Vector3.new(1860, -82, -490) },
         ["Iron Ore"] = { Vector3.new(1274, -70, -72), Vector3.new(1135, -86, -595), Vector3.new(1400, 55, 950) },
         ["Silver Ore"] = { Vector3.new(-270, 54, 1905), Vector3.new(1462, -48, -224) },
-        ["Mithril Ore"] = { Vector3.new(-240, 60, 1884), Vector3.new(-1080, 77, -225) },
-        -- Real EldriteOre only spawns in Zone B (Bonegrave / HydraLair / BossZones) per GatherData;
-        -- Glimmerdeep Cavern EldriteOres are server HoneypotOreK1112r traps.
-        ["Eldrite Ore"] = { Vector3.new(-1020, 80, -1750), Vector3.new(-1860, 40, -640) },
+        ["Mithril Ore"] = { Vector3.new(-1080, 77, -225), Vector3.new(-1000, 77, 640), Vector3.new(-240, 60, 1884) },
+        -- Verified live: all Ores use PersistentPerPlayer; Bonegrave & HydraLair have 0 ore spawners.
+        -- Real non-honeypot EldriteOre spawns in Glimmerdeep Cavern (honeypots are filtered by checkAndBlacklistHoneypot).
+        ["Eldrite Ore"] = { Vector3.new(-1080, 77, -225) },
         Moss            = { Vector3.new(1768, -64, 324), Vector3.new(1367, -85, 104) },
         Cotton          = { Vector3.new(1450, -78, 70), Vector3.new(970, -88, 85) },
         Vitalcap        = { Vector3.new(1504, -81, -63), Vector3.new(1686, 54, 849) },
@@ -14493,15 +14493,25 @@ do (function()
     }
     local lastTierWarnAt = 0
     local gatherAnchorIdx = 0
+    local lastGatherAnchorHopAt = 0
 
     local MINE_AREA_PRESETS = {
-        ["Glimmerdeep Cavern"] = { pos = Vector3.new(-1080, 77, -225), radius = 220, indoor = true },
-        ["Silvervein Mine"]    = { pos = Vector3.new(-270, 54, 1905),  radius = 220, indoor = true },
-        ["Goblin Warrens"]     = { pos = Vector3.new(1135, -88, -595), radius = 280, indoor = false },
-        ["Hearthvale East"]    = { pos = Vector3.new(1860, -83, -490), radius = 220, indoor = false },
-        ["Gloomfen North"]     = { pos = Vector3.new(-1000, 77, 640),  radius = 180, indoor = false },
-        ["Fangwood Ridge"]     = { pos = Vector3.new(1920, 48, 1650),  radius = 450, indoor = false },
-        ["Hearthvale"]         = { pos = Vector3.new(1511, -60, 83),   radius = 450, indoor = false },
+        ["Glimmerdeep Cavern"]     = { pos = Vector3.new(-1080, 77, -225), radius = 220, indoor = true },
+        ["Glimmerdeep + Gloomfen"] = {
+            pos = Vector3.new(-1080, 77, -225),
+            radius = 220,
+            indoor = true,
+            zones = {
+                { pos = Vector3.new(-1080, 77, -225), radius = 220, indoor = true },
+                { pos = Vector3.new(-1000, 77, 640),  radius = 180, indoor = false },
+            },
+        },
+        ["Silvervein Mine"]        = { pos = Vector3.new(-270, 54, 1905),  radius = 220, indoor = true },
+        ["Goblin Warrens"]         = { pos = Vector3.new(1135, -88, -595), radius = 280, indoor = false },
+        ["Hearthvale East"]        = { pos = Vector3.new(1860, -83, -490), radius = 220, indoor = false },
+        ["Gloomfen North"]         = { pos = Vector3.new(-1000, 77, 640),  radius = 180, indoor = false },
+        ["Fangwood Ridge"]         = { pos = Vector3.new(1920, 48, 1650),  radius = 450, indoor = false },
+        ["Hearthvale"]             = { pos = Vector3.new(1511, -60, 83),   radius = 450, indoor = false },
     }
 
     function ClientCtx.setMineAnchorFromCurrent()
@@ -14514,7 +14524,7 @@ do (function()
     local function getMineAreaConstraint()
         local area = tostring((S.gather and S.gather.mineArea) or "All Areas")
         if area == "" or area == "All Areas" then
-            return nil, nil, nil, false
+            return nil, nil, nil, false, nil
         end
         local rad = math.max(50, tonumber(S.gather.mineAreaRadius) or 220)
         if area == "Current Area" then
@@ -14523,20 +14533,33 @@ do (function()
                 if hrp then S.gather.mineAnchorPos = hrp.Position end
             end
             if typeof(S.gather.mineAnchorPos) ~= "Vector3" then
-                return nil, nil, nil, false
+                return nil, nil, nil, false, nil
             end
-            return S.gather.mineAnchorPos, rad, "Current Area", true
+            return S.gather.mineAnchorPos, rad, "Current Area", true, nil
         end
         local preset = MINE_AREA_PRESETS[area]
-        if not preset then return nil, nil, nil, false end
-        return preset.pos, rad, area, preset.indoor == true
+        if not preset then return nil, nil, nil, false, nil end
+        return preset.pos, rad, area, preset.indoor == true, preset.zones
+    end
+
+    local function isPosWithinMineArea(pos, mineAreaPos, mineAreaRad, mineAreaZones)
+        if mineAreaZones then
+            for _, z in ipairs(mineAreaZones) do
+                local zRad = math.max(mineAreaRad, tonumber(z.radius) or 180)
+                if (pos - z.pos).Magnitude <= zRad then
+                    return true
+                end
+            end
+            return false
+        end
+        return (pos - mineAreaPos).Magnitude <= mineAreaRad
     end
 
     local function collectGatherTargets(ignoreScanRange)
         local myPos = getHRP() and getHRP().Position
         if not myPos then return {}, nil end
         local maxD = ignoreScanRange and math.huge or (tonumber(S.gather.scanRange) or 1500)
-        local mineAreaPos, mineAreaRad = getMineAreaConstraint()
+        local mineAreaPos, mineAreaRad, _, _, mineAreaZones = getMineAreaConstraint()
         local now = os.clock()
         local list = {}
         local skipReason = nil
@@ -14548,7 +14571,7 @@ do (function()
             if not pos then return end
             local d = (pos - myPos).Magnitude
             if kind == "Ore" and mineAreaPos ~= nil then
-                if (pos - mineAreaPos).Magnitude > mineAreaRad then return end
+                if not isPosWithinMineArea(pos, mineAreaPos, mineAreaRad, mineAreaZones) then return end
             elseif d > maxD then
                 return
             end
@@ -14908,7 +14931,7 @@ do (function()
             elderwood_log   = { treeCat = "Elderwood", treeTier = 3 },
             ancientwood_log = { treeCat = "Ancient",   treeTier = 4 },
         }
-        local INDOOR_UPGRADE_ORES = { ["Mithril Ore"] = true, ["Silver Ore"] = true }
+        local INDOOR_UPGRADE_ORES = { ["Mithril Ore"] = true, ["Silver Ore"] = true, ["Eldrite Ore"] = true }
         local HEARTHVALE_FURNACE_POS = Vector3.new(1742, -78, 233)
         local ELDERBOUGH_FURNACE_POS = Vector3.new(-1513, 738, -185)
         local SUTZ_FORGE_POS         = Vector3.new(1757, -79, 218)
@@ -15440,14 +15463,29 @@ do (function()
             local target = findNearestUpgradeNode(kind, targetName)
             if not target then
                 local anchors = RESOURCE_ZONE_ANCHORS[targetName]
-                if type(anchors) == "table" and #anchors > 0 then
-                    upgradeAnchorIdx = (upgradeAnchorIdx % #anchors) + 1
-                    local anchorPos = anchors[upgradeAnchorIdx]
-                    local hrpCur = getHRP()
-                    if hrpCur and (hrpCur.Position - anchorPos).Magnitude > 130 then
+                local hrpCur = getHRP()
+                if type(anchors) == "table" and #anchors > 0 and hrpCur then
+                    local anchorPos = nil
+                    if kind == "Ore" then
+                        -- Ores are PersistentPerPlayer; move once to nearest anchor and wait for respawn (no ping-pong)
+                        local bestD = math.huge
+                        for _, pos in ipairs(anchors) do
+                            local d = (hrpCur.Position - pos).Magnitude
+                            if d < bestD then
+                                bestD = d
+                                anchorPos = pos
+                            end
+                        end
+                        if bestD <= 140 then anchorPos = nil end
+                    else
+                        upgradeAnchorIdx = (upgradeAnchorIdx % #anchors) + 1
+                        anchorPos = anchors[upgradeAnchorIdx]
+                    end
+                    if anchorPos and (hrpCur.Position - anchorPos).Magnitude > 130 then
                         QS.toolUpgradeStatus = ("Seeking %s (%d/%d %s)"):format(targetName, plan.haveRaw, plan.needRaw, plan.rawId)
                         QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
-                        local isIndoor = (kind == "Ore") and (INDOOR_UPGRADE_ORES[targetName] == true)
+                        local isOutdoorMithril = (targetName == "Mithril Ore") and (math.abs(anchorPos.Z - 640) < 60)
+                        local isIndoor = (kind == "Ore") and (INDOOR_UPGRADE_ORES[targetName] == true) and not isOutdoorMithril
                         local targetY = isIndoor and (anchorPos.Y + 2) or (findGroundY(anchorPos.X, anchorPos.Z, anchorPos.Y + 40) + 2)
                         moveToCFrame(CFrame.new(anchorPos.X, targetY, anchorPos.Z), false, upgradeStillWanted)
                         task.wait(0.35)
@@ -15627,51 +15665,97 @@ do (function()
                 return
             end
 
-            local mineAreaPos, mineAreaRad, mineAreaName, mineAreaIndoor = getMineAreaConstraint()
-            -- StreamingEnabled fallback: move toward a known biome anchor matching selected tree/ore filters
-            -- When Mining Area lock is active, NEVER hop to cross-map ore anchors!
-            local anchors = {}
-            local INDOOR_ORE_ANCHORS = { ["Mithril Ore"] = true }
+            local mineAreaPos, mineAreaRad, mineAreaName, mineAreaIndoor, mineAreaZones = getMineAreaConstraint()
+            -- StreamingEnabled fallback: move toward a known biome anchor matching selected tree/ore filters.
+            -- Ores use PersistentPerPlayer so they are visible map-wide; never ping-pong between ore anchors!
+            local streamAnchors = {}
+            local oreAnchors = {}
+            local INDOOR_ORE_ANCHORS = { ["Mithril Ore"] = true, ["Eldrite Ore"] = true, ["Silver Ore"] = true }
             if S.gather.chopEnabled and hasSelectedFilter(S.gather.treeTargets) then
                 for cat, on in pairs(S.gather.treeTargets) do
                     if on and RESOURCE_ZONE_ANCHORS[cat] then
-                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[cat]) do table.insert(anchors, { pos = pos, indoor = false }) end
+                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[cat]) do table.insert(streamAnchors, { pos = pos, indoor = false }) end
                     end
                 end
             end
             if S.gather.mineEnabled and mineAreaPos == nil and hasSelectedFilter(S.gather.oreTargets) then
                 for ore, on in pairs(S.gather.oreTargets) do
                     if on and RESOURCE_ZONE_ANCHORS[ore] then
-                        local isIndoor = INDOOR_ORE_ANCHORS[ore] == true
-                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[ore]) do table.insert(anchors, { pos = pos, indoor = isIndoor }) end
+                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[ore]) do
+                            local isOutdoorMithril = (ore == "Mithril Ore") and (math.abs(pos.Z - 640) < 60)
+                            local isIndoor = (INDOOR_ORE_ANCHORS[ore] == true) and not isOutdoorMithril
+                            table.insert(oreAnchors, { pos = pos, indoor = isIndoor })
+                        end
                     end
                 end
             end
             if S.gather.harvestEnabled and S.gather.herbs and hasSelectedFilter(S.gather.herbTargets) then
                 for herb, on in pairs(S.gather.herbTargets) do
                     if on and RESOURCE_ZONE_ANCHORS[herb] then
-                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[herb]) do table.insert(anchors, { pos = pos, indoor = false }) end
+                        for _, pos in ipairs(RESOURCE_ZONE_ANCHORS[herb]) do table.insert(streamAnchors, { pos = pos, indoor = false }) end
                     end
                 end
             end
-            if #anchors > 0 then
-                gatherAnchorIdx = (gatherAnchorIdx % #anchors) + 1
-                local anchorEntry = anchors[gatherAnchorIdx]
-                local anchorPos = anchorEntry.pos
-                local hrpCur = getHRP()
-                if hrpCur and (hrpCur.Position - anchorPos).Magnitude > 140 then
-                    QS.gatherStatus = ("Traveling -> biome (%.0fm)"):format((hrpCur.Position - anchorPos).Magnitude)
-                    local targetY = anchorEntry.indoor and (anchorPos.Y + 2) or (findGroundY(anchorPos.X, anchorPos.Z, anchorPos.Y + 40) + 2)
+
+            local hrpCur = getHRP()
+            if #streamAnchors > 0 and hrpCur then
+                if (os.clock() - lastGatherAnchorHopAt) >= 10 then
+                    gatherAnchorIdx = (gatherAnchorIdx % #streamAnchors) + 1
+                    local anchorEntry = streamAnchors[gatherAnchorIdx]
+                    local anchorPos = anchorEntry.pos
+                    if (hrpCur.Position - anchorPos).Magnitude > 140 then
+                        lastGatherAnchorHopAt = os.clock()
+                        QS.gatherStatus = ("Traveling -> biome (%.0fm)"):format((hrpCur.Position - anchorPos).Magnitude)
+                        local targetY = anchorEntry.indoor and (anchorPos.Y + 2) or (findGroundY(anchorPos.X, anchorPos.Z, anchorPos.Y + 40) + 2)
+                        moveToCFrame(CFrame.new(anchorPos.X, targetY, anchorPos.Z), false, function()
+                            return S.gather.enabled and not isGuardPaused()
+                        end)
+                        task.wait(0.4)
+                        return
+                    end
+                end
+                QS.gatherStatus = "Waiting respawn (biome)"
+                task.wait(0.6)
+                return
+            elseif #oreAnchors > 0 and hrpCur then
+                local nearestEntry, nearestDist = nil, math.huge
+                for _, entry in ipairs(oreAnchors) do
+                    local d = (hrpCur.Position - entry.pos).Magnitude
+                    if d < nearestDist then
+                        nearestDist = d
+                        nearestEntry = entry
+                    end
+                end
+                if nearestEntry and nearestDist > 140 then
+                    local anchorPos = nearestEntry.pos
+                    QS.gatherStatus = ("Traveling -> ore biome (%.0fm)"):format(nearestDist)
+                    local targetY = nearestEntry.indoor and (anchorPos.Y + 2) or (findGroundY(anchorPos.X, anchorPos.Z, anchorPos.Y + 40) + 2)
                     moveToCFrame(CFrame.new(anchorPos.X, targetY, anchorPos.Z), false, function()
                         return S.gather.enabled and not isGuardPaused()
                     end)
                     task.wait(0.4)
                     return
                 end
+                QS.gatherStatus = "Waiting respawn (All Areas)"
+                task.wait(0.6)
+                return
             elseif S.gather.mineEnabled and mineAreaPos ~= nil then
-                local hrpCur = getHRP()
                 local stayThreshold = math.min(mineAreaRad * 0.75, 140)
-                if hrpCur and (hrpCur.Position - mineAreaPos).Magnitude > stayThreshold then
+                local insideAnyZone = false
+                if hrpCur then
+                    if mineAreaZones then
+                        for _, z in ipairs(mineAreaZones) do
+                            local zStay = math.min((tonumber(z.radius) or mineAreaRad) * 0.75, 140)
+                            if (hrpCur.Position - z.pos).Magnitude <= zStay then
+                                insideAnyZone = true
+                                break
+                            end
+                        end
+                    else
+                        insideAnyZone = (hrpCur.Position - mineAreaPos).Magnitude <= stayThreshold
+                    end
+                end
+                if hrpCur and not insideAnyZone then
                     QS.gatherStatus = ("Traveling -> %s (%.0fm)"):format(mineAreaName, (hrpCur.Position - mineAreaPos).Magnitude)
                     local targetY = mineAreaIndoor and (mineAreaPos.Y + 2) or (findGroundY(mineAreaPos.X, mineAreaPos.Z, mineAreaPos.Y + 40) + 2)
                     moveToCFrame(CFrame.new(mineAreaPos.X, targetY, mineAreaPos.Z), false, function()
@@ -20248,8 +20332,8 @@ do
         bindMulti(depMine, "MineOres", "Ore Filter", S.gather, "oreTargets", { "Rock", "Copper Ore", "Iron Ore", "Silver Ore", "Mithril Ore", "Eldrite Ore" }, "Empty = all ores")
         local ddMineArea = depMine:AddDropdown("MineArea", {
             Text = "Mining Area", Default = S.gather.mineArea,
-            Values = { "All Areas", "Current Area", "Glimmerdeep Cavern", "Silvervein Mine", "Goblin Warrens", "Hearthvale East", "Gloomfen North", "Fangwood Ridge", "Hearthvale" },
-            Tooltip = "Lock mining to one area so it waits for respawns instead of flying cross-map",
+            Values = { "All Areas", "Current Area", "Glimmerdeep Cavern", "Glimmerdeep + Gloomfen", "Silvervein Mine", "Goblin Warrens", "Hearthvale East", "Gloomfen North", "Fangwood Ridge", "Hearthvale" },
+            Tooltip = "Lock mining to one area (or Glimmerdeep + Gloomfen rotation) instead of flying cross-map",
             Callback = function(v)
                 S.gather.mineArea = v
                 if v == "Current Area" and type(ClientCtx.setMineAnchorFromCurrent) == "function" then

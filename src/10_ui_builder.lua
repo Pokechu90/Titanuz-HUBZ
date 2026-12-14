@@ -799,8 +799,8 @@ do
         bindMulti(depMine, "MineOres", "Ore Filter", S.gather, "oreTargets", { "Rock", "Copper Ore", "Iron Ore", "Silver Ore", "Mithril Ore", "Eldrite Ore" }, "Empty = all ores")
         local ddMineArea = depMine:AddDropdown("MineArea", {
             Text = "Mining Area", Default = S.gather.mineArea,
-            Values = { "All Areas", "Current Area", "Glimmerdeep Cavern", "Silvervein Mine", "Goblin Warrens", "Hearthvale East", "Gloomfen North", "Fangwood Ridge", "Hearthvale" },
-            Tooltip = "Lock mining to one area so it waits for respawns instead of flying cross-map",
+            Values = { "All Areas", "Current Area", "Glimmerdeep Cavern", "Glimmerdeep + Gloomfen", "Silvervein Mine", "Goblin Warrens", "Hearthvale East", "Gloomfen North", "Fangwood Ridge", "Hearthvale" },
+            Tooltip = "Lock mining to one area (or Glimmerdeep + Gloomfen rotation) instead of flying cross-map",
             Callback = function(v)
                 S.gather.mineArea = v
                 if v == "Current Area" and type(ClientCtx.setMineAnchorFromCurrent) == "function" then
