@@ -19,6 +19,8 @@ do (function()
     local getPlayerDataFolder= ClientCtx.getPlayerDataFolder
     local getStatVal         = ClientCtx.getStatVal
     local findGroundY        = ClientCtx.findGroundY
+    local getBossWorldPos    = ClientCtx.getBossWorldPos
+    local isInMossrootGrottoPos = ClientCtx.isInMossrootGrottoPos
     local moveToCFrame       = ClientCtx.moveToCFrame
     local triggerPrompt      = ClientCtx.triggerPrompt
     local isHoneypotNode     = ClientCtx.isHoneypotNode
@@ -40,6 +42,7 @@ do (function()
         nodesGathered   = 0,
         honeypotsSkipped = 0,
         gatherStatus    = "Idle",
+        toolUpgradeStatus = "Idle",
     }
     local QS = ClientCtx.QuestsState
     local honeypotBlacklist = setmetatable({}, { __mode = "k" })
@@ -674,7 +677,13 @@ do (function()
         if type(ELD.BOSSES) == "table" then
             for _, b in ipairs(ELD.BOSSES) do
                 if normalizeMobKey(b.id) == normTarget or normalizeMobKey(b.name) == normTarget then
-                    return Vector3.new(b.x, findGroundY(b.x, b.z, 550), b.z)
+                    local livePos = type(getBossWorldPos) == "function" and getBossWorldPos(b) or nil
+                    if livePos then return livePos end
+                    if tonumber(b.x) and tonumber(b.z) then
+                        local y = tonumber(b.y) or findGroundY(b.x, b.z, 550)
+                        return Vector3.new(b.x, y, b.z)
+                    end
+                    break
                 end
             end
         end
@@ -764,21 +773,36 @@ do (function()
 
     local mobPatrolState = { key = nil, idx = 0 }
     local function buildPatrolPointsForMob(mobTypeName, fallbackPos, preferredZone)
-        local pts = {}
+        local pts, exactYMap = {}, {}
         local normTarget = normalizeMobKey(mobTypeName)
-        if fallbackPos then
-            appendUniqueXZPoint(pts, fallbackPos.X, fallbackPos.Y, fallbackPos.Z, 80)
+        local function pushPt(x, y, z, minGap, isExactY)
+            if appendUniqueXZPoint(pts, x, y, z, minGap) then
+                if isExactY then exactYMap[#pts] = true end
+                return true
+            end
+            return false
         end
+
         if type(ELD.BOSSES) == "table" then
             for _, b in ipairs(ELD.BOSSES) do
                 if normalizeMobKey(b.id) == normTarget or normalizeMobKey(b.name) == normTarget then
+                    local pos = type(getBossWorldPos) == "function" and getBossWorldPos(b) or nil
+                    if pos then
+                        pushPt(pos.X, pos.Y, pos.Z, 50, true)
+                        return pts, exactYMap
+                    end
                     if tonumber(b.x) and tonumber(b.z) then
-                        appendUniqueXZPoint(pts, b.x, findGroundY(b.x, b.z, 550), b.z, 50)
-                        return pts
+                        local y = tonumber(b.y) or findGroundY(b.x, b.z, 550)
+                        pushPt(b.x, y, b.z, 50, true)
+                        return pts, exactYMap
                     end
                     break
                 end
             end
+        end
+
+        if fallbackPos then
+            pushPt(fallbackPos.X, fallbackPos.Y, fallbackPos.Z, 80, true)
         end
 
         local spawners = Workspace and Workspace:FindFirstChild("Spawners")
@@ -791,7 +815,7 @@ do (function()
                         local okP, pv = pcall(function() return pt:GetPivot() end)
                         local pos = (okP and pv and pv.Position) or getModelPos(pt)
                         if pos then
-                            appendUniqueXZPoint(pts, pos.X, pos.Y, pos.Z, 90)
+                            pushPt(pos.X, pos.Y, pos.Z, 90, true)
                         end
                     end
                 end
@@ -801,13 +825,13 @@ do (function()
         local zoneName = resolveZoneNameForMob(mobTypeName, preferredZone)
         local zoneCenter = resolveZoneCenterForMob(mobTypeName, zoneName)
         for _, zp in ipairs(buildZonePatrolPoints(zoneName, zoneCenter)) do
-            appendUniqueXZPoint(pts, zp.X, zp.Y, zp.Z, 220)
+            pushPt(zp.X, zp.Y, zp.Z, 220, false)
         end
-        return pts
+        return pts, exactYMap
     end
 
     local function patrolMissingMob(mobTypeName, fallbackPos, preferredZone, useInstant)
-        local pts = buildPatrolPointsForMob(mobTypeName, fallbackPos, preferredZone)
+        local pts, exactYMap = buildPatrolPointsForMob(mobTypeName, fallbackPos, preferredZone)
         if #pts == 0 then return false end
         local key = tostring(mobTypeName or ""):lower() .. "|" .. tostring(preferredZone or "")
         if mobPatrolState.key ~= key then
@@ -816,10 +840,25 @@ do (function()
         end
         mobPatrolState.idx = (mobPatrolState.idx % #pts) + 1
         local dest = pts[mobPatrolState.idx]
+        local gy = (exactYMap and exactYMap[mobPatrolState.idx])
+            and (dest.Y + 2)
+            or findGroundY(dest.X, dest.Z, (dest.Y or 80) + 250)
+        local destPos = Vector3.new(dest.X, gy, dest.Z)
+        local hrpNow = getHRP()
+        if #pts == 1 and hrpNow then
+            local sameGrotto = (type(isInMossrootGrottoPos) ~= "function")
+                or (isInMossrootGrottoPos(hrpNow.Position) == isInMossrootGrottoPos(destPos))
+            if sameGrotto and (hrpNow.Position - destPos).Magnitude <= 16 then
+                if ClientCtx.Combat then
+                    ClientCtx.Combat.currentTargetName = "Waiting respawn -> " .. tostring(mobTypeName)
+                end
+                task.wait(0.4)
+                return true
+            end
+        end
         if ClientCtx.Combat then
             ClientCtx.Combat.currentTargetName = ("Patrolling -> %s (%d/%d)"):format(tostring(mobTypeName), mobPatrolState.idx, #pts)
         end
-        local gy = findGroundY(dest.X, dest.Z, (dest.Y or 80) + 250)
         local lastMobCheck = 0
         local function patrolStillWanted()
             if not (S.farm.enabled or S.quests.autoStoryQuest) then return false end
@@ -827,18 +866,25 @@ do (function()
             local now = os.clock()
             if (now - lastMobCheck) >= 0.35 then
                 lastMobCheck = now
+                local curHrp = getHRP()
+                local curPos = curHrp and curHrp.Position or nil
+                local curInGrotto = (curPos and type(isInMossrootGrottoPos) == "function") and isInMossrootGrottoPos(curPos) or false
                 if type(getAllMobs) == "function" and type(matchesMobType) == "function" then
                     for _, m in ipairs(getAllMobs(650)) do
                         local isFriendly = m.GetAttribute and (m:GetAttribute("PetOwner") ~= nil or m:GetAttribute("AddonHPFriendly") == true)
                         if not isFriendly and matchesMobType(m, mobTypeName) then
-                            return false
+                            local mp = getModelPos(m)
+                            local mobInGrotto = (mp and type(isInMossrootGrottoPos) == "function") and isInMossrootGrottoPos(mp) or false
+                            if curInGrotto == mobInGrotto then
+                                return false
+                            end
                         end
                     end
                 end
             end
             return true
         end
-        moveToCFrame(CFrame.new(dest.X, gy, dest.Z), useInstant == true, patrolStillWanted)
+        moveToCFrame(CFrame.new(destPos), useInstant == true, patrolStillWanted)
         task.wait(0.25)
         return true
     end
@@ -1069,7 +1115,9 @@ do (function()
             else
                 local dest = fallbackPos or resolveZoneCenterForMob(mobTypeName, preferredZone)
                 if dest then
-                    local gy = findGroundY(dest.X, dest.Z, dest.Y + 250)
+                    local gy = (type(isInMossrootGrottoPos) == "function" and isInMossrootGrottoPos(dest))
+                        and dest.Y
+                        or findGroundY(dest.X, dest.Z, dest.Y + 250)
                     moveToCFrame(CFrame.new(dest.X, gy, dest.Z), false)
                 end
             end
@@ -1513,7 +1561,7 @@ do (function()
                 return fightMobType("Slime", Vector3.new(1900, -78, 140), "Hearthvale")
             end
         elseif target == "MossbackDown" then
-            return fightMobType("Mossback", Vector3.new(1090, -80, 960), "Fangwood")
+            return fightMobType("Mossback", Vector3.new(1068, -296, 960), "Fangwood")
         elseif target == "HutApe" then
             return fightMobType("Ape", Vector3.new(-816, 77, 105), "Gloomfen")
         elseif target == "BeeCaught" then
@@ -1978,25 +2026,30 @@ do (function()
             end
         end
 
+        local function matchesGatherToolKind(rawName, wantKind)
+            local low = tostring(rawName or ""):lower()
+            if wantKind == "Tree" then
+                return low:find("axe", 1, true) ~= nil and low:find("pick", 1, true) == nil
+            end
+            return low:find("pick", 1, true) ~= nil
+        end
+
         if inv then
-            local pattern = (kind == "Tree") and "axe" or "pick"
             for _, item in ipairs(inv:GetChildren()) do
                 local isEq = item:FindFirstChild("isEquip")
                 local uidV = item:FindFirstChild("uid")
                 if isEq and isEq:IsA("BoolValue") and isEq.Value and uidV and uidV:IsA("StringValue") then
-                    if uidV.Value:lower():find(pattern, 1, true) and toolTierMap[uidV.Value] ~= nil then
+                    if matchesGatherToolKind(uidV.Value, kind) and toolTierMap[uidV.Value] ~= nil then
                         bestTier = math.max(bestTier, tonumber(toolTierMap[uidV.Value]) or 0)
                     end
                 end
             end
         end
 
-        local pattern = (kind == "Tree") and "axe" or "pick"
         for _, loc in ipairs({ LocalPlayer:FindFirstChild("Backpack"), getChar() }) do
             if loc then
                 for _, t in ipairs(loc:GetChildren()) do
-                    local tLow = t.Name:lower()
-                    if tLow:find(pattern, 1, true) and toolTierMap[t.Name] ~= nil then
+                    if matchesGatherToolKind(t.Name, kind) and toolTierMap[t.Name] ~= nil then
                         bestTier = math.max(bestTier, tonumber(toolTierMap[t.Name]) or 0)
                     end
                 end
@@ -2184,15 +2237,15 @@ do (function()
     end
 
     local RESOURCE_ZONE_ANCHORS = {
-        Oak = { Vector3.new(1704, -75, 136) },
+        Oak = { Vector3.new(1704, -75, 136), Vector3.new(1500, -80, 120) },
         Pine = { Vector3.new(1304, -74, 237), Vector3.new(1103, 52, 623) },
-        Elderwood = { Vector3.new(-750, 86, -400) },
-        Ancient = { Vector3.new(-1291, 88, -1120) },
+        Elderwood = { Vector3.new(-750, 86, -400), Vector3.new(-120, 80, 1540) },
+        Ancient = { Vector3.new(-1291, 88, -1120), Vector3.new(-1020, 80, -1750) },
         Rock = { Vector3.new(1940, -72, 84) },
-        ["Copper Ore"] = { Vector3.new(1807, -76, -447) },
-        ["Iron Ore"] = { Vector3.new(1274, -70, -72) },
-        ["Silver Ore"] = { Vector3.new(1462, -48, -224) },
-        ["Mithril Ore"] = { Vector3.new(-240, 60, 1884) },
+        ["Copper Ore"] = { Vector3.new(1807, -76, -447), Vector3.new(1860, -82, -490) },
+        ["Iron Ore"] = { Vector3.new(1274, -70, -72), Vector3.new(1135, -86, -595), Vector3.new(1400, 55, 950) },
+        ["Silver Ore"] = { Vector3.new(-270, 54, 1905), Vector3.new(1462, -48, -224) },
+        ["Mithril Ore"] = { Vector3.new(-240, 60, 1884), Vector3.new(-1080, 77, -225) },
         -- Real EldriteOre only spawns in Zone B (Bonegrave / HydraLair / BossZones) per GatherData;
         -- Glimmerdeep Cavern EldriteOres are server HoneypotOreK1112r traps.
         ["Eldrite Ore"] = { Vector3.new(-1020, 80, -1750), Vector3.new(-1860, 40, -640) },
@@ -2591,11 +2644,715 @@ do (function()
     end
     ClientCtx.computeGatherStandCF = computeGatherStandCF
     ClientCtx.isTreeGatherPositionClear = isTreeGatherPositionClear
+    ClientCtx.getBestGatherToolTier = getBestGatherToolTier
+
+    -- ========================================================================
+    -- AUTO UPGRADE MINING / CHOPPING TOOLS (1-CLICK END-TO-END AUTOMATION)
+    -- Verified against RojoShared.GatherData, RojoShared.CraftingExtra,
+    -- RojoClient.Smelting, CraftingController & InventoryController.
+    -- ========================================================================
+    local runToolUpgradeStep
+    do
+        local TOOL_TIERS = {
+            { tier = 1, metal = "Copper",  level = 5,  pickUid = "copper_pickaxe",  axeUid = "copper_axe",  pickIng = { { id = "copper_bar", n = 2 }, { id = "oak_log", n = 1 } },                           axeIng = { { id = "copper_bar", n = 2 }, { id = "oak_log", n = 2 } } },
+            { tier = 2, metal = "Iron",    level = 12, pickUid = "iron_pickaxe",    axeUid = "iron_axe",    pickIng = { { id = "iron_bar", n = 2 }, { id = "pine_log", n = 1 } },                            axeIng = { { id = "iron_bar", n = 2 }, { id = "pine_log", n = 2 } } },
+            { tier = 3, metal = "Silver",  level = 20, pickUid = "silver_pickaxe",  axeUid = "silver_axe",  pickIng = { { id = "silver_bar", n = 2 }, { id = "elderwood_log", n = 1 } },                     axeIng = { { id = "silver_bar", n = 2 }, { id = "elderwood_log", n = 2 } } },
+            { tier = 4, metal = "Mithril", level = 30, pickUid = "mithril_pickaxe", axeUid = "mithril_axe", pickIng = { { id = "mithril_bar", n = 2 }, { id = "ancientwood_log", n = 1 } },                  axeIng = { { id = "mithril_bar", n = 2 }, { id = "ancientwood_log", n = 2 } } },
+            { tier = 5, metal = "Eldrite", level = 40, pickUid = "eldrite_pickaxe", axeUid = "eldrite_axe", pickIng = { { id = "eldrite_bar", n = 2 }, { id = "ancientwood_log", n = 1 }, { id = "gold_bar", n = 1 } }, axeIng = { { id = "eldrite_bar", n = 2 }, { id = "ancientwood_log", n = 2 }, { id = "gold_bar", n = 1 } } },
+        }
+        local BAR_SMELT_MAP = {
+            copper_bar  = { oreId = "copper_ore",  oreCount = 2, oreName = "Copper Ore",  oreTier = 1, time = 1.2 },
+            iron_bar    = { oreId = "iron_ore",    oreCount = 2, oreName = "Iron Ore",    oreTier = 2, time = 1.4 },
+            silver_bar  = { oreId = "silver_ore",  oreCount = 2, oreName = "Silver Ore",  oreTier = 3, time = 1.6 },
+            mithril_bar = { oreId = "mithril_ore", oreCount = 2, oreName = "Mithril Ore", oreTier = 4, time = 1.8 },
+            eldrite_bar = { oreId = "eldrite_ore", oreCount = 2, oreName = "Eldrite Ore", oreTier = 5, time = 2.0 },
+            gold_bar    = { oreId = "gold_nugget", oreCount = 3, oreName = "Eldrite Ore", oreTier = 5, time = 2.0 },
+        }
+        local LOG_TREE_MAP = {
+            oak_log         = { treeCat = "Oak",       treeTier = 1 },
+            pine_log        = { treeCat = "Pine",      treeTier = 2 },
+            elderwood_log   = { treeCat = "Elderwood", treeTier = 3 },
+            ancientwood_log = { treeCat = "Ancient",   treeTier = 4 },
+        }
+        local INDOOR_UPGRADE_ORES = { ["Mithril Ore"] = true, ["Silver Ore"] = true }
+        local HEARTHVALE_FURNACE_POS = Vector3.new(1742, -78, 233)
+        local ELDERBOUGH_FURNACE_POS = Vector3.new(-1513, 738, -185)
+        local SUTZ_FORGE_POS         = Vector3.new(1757, -79, 218)
+        local upgradeAnchorIdx = 0
+
+        local function readLiveToolTiers()
+            local gd = getGatherData()
+            if type(gd) == "table" and type(gd.Tools) == "table" then
+                for _, t in ipairs(gd.Tools) do
+                    local tierNum = tonumber(t.Tier)
+                    if tierNum and TOOL_TIERS[tierNum] and tonumber(t.Level) then
+                        TOOL_TIERS[tierNum].level = tonumber(t.Level)
+                    end
+                end
+            end
+            return TOOL_TIERS
+        end
+
+        local function readInventorySnapshot()
+            local invCounts, ownedTools = {}, {}
+            local pd = getPlayerDataFolder()
+            local inv = pd and pd:FindFirstChild("Inventory")
+            if inv then
+                for _, ch in ipairs(inv:GetChildren()) do
+                    local uidV = ch:FindFirstChild("uid")
+                    if uidV and uidV:IsA("StringValue") and uidV.Value ~= "" then
+                        local uid = uidV.Value
+                        local qtyV = ch:FindFirstChild("quantity")
+                        local qty = (qtyV and (qtyV:IsA("NumberValue") or qtyV:IsA("IntValue"))) and tonumber(qtyV.Value) or 1
+                        invCounts[uid] = (invCounts[uid] or 0) + qty
+                        local instV = ch:FindFirstChild("instanceID")
+                        local instId = (instV and instV:IsA("StringValue") and instV.Value ~= "") and instV.Value or ch.Name
+                        local isEqV = ch:FindFirstChild("isEquip")
+                        local isEq = (isEqV and isEqV:IsA("BoolValue") and isEqV.Value == true) or false
+                        if uid:find("_pickaxe", 1, true) or uid:find("_axe", 1, true) then
+                            local prev = ownedTools[uid]
+                            if (not prev) or (isEq and not prev.isEquip) then
+                                ownedTools[uid] = { instanceID = instId, isEquip = isEq }
+                            end
+                        end
+                    end
+                end
+            end
+            return invCounts, ownedTools
+        end
+
+        local function hasAllIngredients(ingList, invCounts)
+            for _, ing in ipairs(ingList) do
+                if (invCounts[ing.id] or 0) < ing.n then
+                    return false
+                end
+            end
+            return true
+        end
+
+        -- Pure deterministic planner (exported as ClientCtx.computeToolUpgradePlan for verification).
+        local function computeToolUpgradePlan(st)
+            local tiers = readLiveToolTiers()
+            local playerLevel = tonumber(st.playerLevel) or 1
+            local scope = tostring(st.scope or "Both (Pickaxe + Axe)")
+            local wantPick = (scope ~= "Axe Only")
+            local wantAxe  = (scope ~= "Pickaxe Only")
+            local curPick  = math.max(0, tonumber(st.equippedPickTier) or 0)
+            local curAxe   = math.max(0, tonumber(st.equippedAxeTier) or 0)
+            local owned    = type(st.ownedTools) == "table" and st.ownedTools or {}
+            local inv      = type(st.invCounts) == "table" and st.invCounts or {}
+
+            local goalTier = 0
+            for _, t in ipairs(tiers) do
+                if t.level <= playerLevel and t.tier > goalTier then
+                    goalTier = t.tier
+                end
+            end
+            if goalTier <= 0 then
+                return {
+                    action = "DONE",
+                    goalTier = 0,
+                    reason = ("Need Lv.%d+ for Copper tools (now Lv.%d)"):format(tiers[1].level, playerLevel),
+                }
+            end
+
+            -- Step 0: Always equip any owned higher-tier usable tool first (saves redundant crafting!).
+            for tierIdx = goalTier, 1, -1 do
+                local t = tiers[tierIdx]
+                if t then
+                    if tierIdx > curPick and owned[t.pickUid] then
+                        return { action = "EQUIP", kind = "Pickaxe", uid = t.pickUid, instanceID = owned[t.pickUid].instanceID, tier = tierIdx, metal = t.metal }
+                    end
+                    if tierIdx > curAxe and owned[t.axeUid] then
+                        return { action = "EQUIP", kind = "Axe", uid = t.axeUid, instanceID = owned[t.axeUid].instanceID, tier = tierIdx, metal = t.metal }
+                    end
+                end
+            end
+
+            local pickDone = (not wantPick) or (curPick >= goalTier)
+            local axeDone  = (not wantAxe) or (curAxe >= goalTier)
+            if pickDone and axeDone then
+                local gMeta = tiers[goalTier]
+                local nextMeta = tiers[goalTier + 1]
+                local nextHint = nextMeta and (" · next: " .. nextMeta.metal .. " @ Lv." .. tostring(nextMeta.level)) or " · MAX"
+                return {
+                    action = "DONE",
+                    goalTier = goalTier,
+                    reason = ("Max for Lv.%d (%s T%d%s)"):format(playerLevel, gMeta and gMeta.metal or "?", goalTier, nextHint),
+                }
+            end
+
+            local function resolveStep(targetTier, needPick, needAxe, depth)
+                local t = tiers[targetTier]
+                if not t then
+                    return { action = "DONE", goalTier = goalTier, reason = "Invalid tool tier" }
+                end
+                needPick = needPick and (curPick < targetTier) and (owned[t.pickUid] == nil)
+                needAxe  = needAxe  and (curAxe  < targetTier) and (owned[t.axeUid]  == nil)
+                if not needPick and not needAxe then
+                    return { action = "DONE", goalTier = goalTier, reason = "Tools already owned" }
+                end
+
+                -- 1. If we already have all ingredients to craft either tool right now, craft immediately!
+                if needPick and hasAllIngredients(t.pickIng, inv) then
+                    return { action = "CRAFT", kind = "Pickaxe", uid = t.pickUid, tier = targetTier, metal = t.metal, label = t.metal .. " Pickaxe" }
+                end
+                if needAxe and hasAllIngredients(t.axeIng, inv) then
+                    return { action = "CRAFT", kind = "Axe", uid = t.axeUid, tier = targetTier, metal = t.metal, label = t.metal .. " Axe" }
+                end
+
+                -- 2. Aggregate combined batch requirements for this tier (so 1 gather/smelt trip covers both tools).
+                local combinedReq = {}
+                local order = {}
+                local function addIngs(list)
+                    for _, ing in ipairs(list) do
+                        if combinedReq[ing.id] == nil then
+                            combinedReq[ing.id] = 0
+                            table.insert(order, ing.id)
+                        end
+                        combinedReq[ing.id] = combinedReq[ing.id] + ing.n
+                    end
+                end
+                if needPick then addIngs(t.pickIng) end
+                if needAxe  then addIngs(t.axeIng)  end
+
+                -- 3. Check if any missing raw material requires upgrading Pickaxe/Axe to a prerequisite tier first.
+                local reqPickPrereq, reqAxePrereq = 0, 0
+                for _, itemId in ipairs(order) do
+                    local reqAmt = combinedReq[itemId]
+                    local haveAmt = inv[itemId] or 0
+                    if haveAmt < reqAmt then
+                        local sm = BAR_SMELT_MAP[itemId]
+                        local tm = LOG_TREE_MAP[itemId]
+                        if sm then
+                            local needBars = reqAmt - haveAmt
+                            local needRaw = needBars * sm.oreCount
+                            local haveRaw = inv[sm.oreId] or 0
+                            if haveRaw < needRaw then
+                                local needPickTier = math.max(0, sm.oreTier - 1)
+                                if curPick < needPickTier and needPickTier > reqPickPrereq then
+                                    reqPickPrereq = needPickTier
+                                end
+                            end
+                        elseif tm then
+                            local needAxeTier = math.max(0, tm.treeTier - 1)
+                            if curAxe < needAxeTier and needAxeTier > reqAxePrereq then
+                                reqAxePrereq = needAxeTier
+                            end
+                        end
+                    end
+                end
+
+                if depth < 6 and (reqPickPrereq > 0 or reqAxePrereq > 0) then
+                    if reqPickPrereq > 0 and reqAxePrereq > 0 and reqPickPrereq == reqAxePrereq then
+                        return resolveStep(reqPickPrereq, true, true, depth + 1)
+                    elseif reqPickPrereq > 0 and (reqAxePrereq == 0 or reqPickPrereq <= reqAxePrereq) then
+                        return resolveStep(reqPickPrereq, true, false, depth + 1)
+                    else
+                        return resolveStep(reqAxePrereq, false, true, depth + 1)
+                    end
+                end
+
+                -- 4. Gather all missing raw ores & logs first so we only visit the furnace once per tier!
+                for _, itemId in ipairs(order) do
+                    local reqAmt = combinedReq[itemId]
+                    local haveAmt = inv[itemId] or 0
+                    if haveAmt < reqAmt then
+                        local sm = BAR_SMELT_MAP[itemId]
+                        if sm then
+                            local needBars = reqAmt - haveAmt
+                            local needRaw = needBars * sm.oreCount
+                            local haveRaw = inv[sm.oreId] or 0
+                            if haveRaw < needRaw then
+                                return {
+                                    action = "MINE",
+                                    oreName = sm.oreName,
+                                    rawId = sm.oreId,
+                                    haveRaw = haveRaw,
+                                    needRaw = needRaw,
+                                    forTier = targetTier,
+                                    forMetal = t.metal,
+                                }
+                            end
+                        end
+                    end
+                end
+                for _, itemId in ipairs(order) do
+                    local reqAmt = combinedReq[itemId]
+                    local haveAmt = inv[itemId] or 0
+                    if haveAmt < reqAmt then
+                        local tm = LOG_TREE_MAP[itemId]
+                        if tm then
+                            return {
+                                action = "CHOP",
+                                treeCat = tm.treeCat,
+                                rawId = itemId,
+                                haveRaw = haveAmt,
+                                needRaw = reqAmt,
+                                forTier = targetTier,
+                                forMetal = t.metal,
+                            }
+                        end
+                    end
+                end
+
+                -- 5. All raw materials ready -> smelt the missing bars in batch!
+                for _, itemId in ipairs(order) do
+                    local reqAmt = combinedReq[itemId]
+                    local haveAmt = inv[itemId] or 0
+                    if haveAmt < reqAmt then
+                        local sm = BAR_SMELT_MAP[itemId]
+                        if sm then
+                            local needBars = reqAmt - haveAmt
+                            local canSmelt = math.floor((inv[sm.oreId] or 0) / sm.oreCount)
+                            local count = math.min(needBars, canSmelt, 20)
+                            if count >= 1 then
+                                return {
+                                    action = "SMELT",
+                                    barId = itemId,
+                                    count = count,
+                                    targetBars = haveAmt + count,
+                                    timePerBar = sm.time,
+                                    forTier = targetTier,
+                                    forMetal = t.metal,
+                                }
+                            end
+                        end
+                    end
+                end
+
+                return { action = "WAIT", reason = "Rechecking materials" }
+            end
+
+            return resolveStep(goalTier, wantPick and curPick < goalTier, wantAxe and curAxe < goalTier, 0)
+        end
+        ClientCtx.computeToolUpgradePlan = computeToolUpgradePlan
+
+        local function stopAutoUpgrade(reasonText, shouldNotify)
+            S.gather.autoUpgradeTools = false
+            QS.toolUpgradeStatus = tostring(reasonText or "Done")
+            QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+            if ClientCtx.Toggles and ClientCtx.Toggles.AutoUpgradeTools then
+                pcall(function() ClientCtx.Toggles.AutoUpgradeTools:SetValue(false) end)
+            end
+            if shouldNotify then
+                notify("Auto Upgrade Tools", QS.toolUpgradeStatus, 5)
+            end
+        end
+
+        local function upgradeStillWanted()
+            return isAliveEpoch() and S.gather.autoUpgradeTools == true and not isGuardPaused()
+        end
+
+        local function equipToolByInstance(plan)
+            local Events = type(ClientCtx.getEvents) == "function" and ClientCtx.getEvents() or nil
+            if not Events or not Events.Server or type(Events.Server.Fire) ~= "function" then
+                QS.toolUpgradeStatus = "Events.Server unavailable"
+                task.wait(0.6)
+                return false
+            end
+            QS.toolUpgradeStatus = ("Equipping %s %s (T%d)"):format(plan.metal, plan.kind, plan.tier)
+            QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+            pcall(function()
+                Events.Server:Fire("InventoryServer", "Equip", plan.instanceID)
+            end)
+            local gatherKind = (plan.kind == "Axe") and "Tree" or "Ore"
+            local t0 = os.clock()
+            while upgradeStillWanted() and (os.clock() - t0) < 3.0 do
+                if getBestGatherToolTier(gatherKind) >= plan.tier then
+                    notify("Auto Upgrade Tools", ("Equipped %s %s (Tier %d)"):format(plan.metal, plan.kind, plan.tier), 3)
+                    return true
+                end
+                task.wait(0.15)
+            end
+            return getBestGatherToolTier(gatherKind) >= plan.tier
+        end
+
+        local function findReachableFurnace()
+            local hrp = getHRP()
+            local useElderbough = hrp and hrp.Position.Y >= 650
+            local desiredPos = useElderbough and ELDERBOUGH_FURNACE_POS or HEARTHVALE_FURNACE_POS
+            local bestPos, bestPP, bestD = desiredPos, nil, math.huge
+            local decor = Workspace:FindFirstChild("EldforgeAddonsDecor")
+            if decor then
+                for _, ch in ipairs(decor:GetChildren()) do
+                    if ch.Name == "SmeltingFurnace" then
+                        local okP, pv = pcall(function() return ch:GetPivot() end)
+                        local p = okP and pv and pv.Position or getModelPos(ch)
+                        if p then
+                            local isHigh = p.Y >= 650
+                            if isHigh == useElderbough then
+                                local d = (p - desiredPos).Magnitude
+                                if d < bestD then
+                                    bestD = d
+                                    bestPos = p
+                                    bestPP = ch:FindFirstChild("SmeltPrompt", true)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            return bestPos, bestPP
+        end
+
+        local function dismissSmeltAndCraftWindows()
+            local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+            if not pg then return end
+            local sw = pg:FindFirstChild("SmeltingWindow")
+            if sw then pcall(function() sw:Destroy() end) end
+            local hud = pg:FindFirstChild("HUD")
+            local gp = hud and hud:FindFirstChild("Root") and hud.Root:FindFirstChild("GameplayHUD")
+            if gp then
+                local cr = gp:FindFirstChild("Crafting")
+                if cr and cr:IsA("GuiObject") and cr.Visible then pcall(function() cr.Visible = false end) end
+                local dl = gp:FindFirstChild("Dialogue")
+                if dl and dl:IsA("GuiObject") and dl.Visible then pcall(function() dl.Visible = false end) end
+            end
+        end
+
+        local function smeltBarAtFurnace(plan)
+            local smeltFn = getAddonRemote("Smelting")
+            if not smeltFn or not smeltFn:IsA("RemoteFunction") then
+                QS.toolUpgradeStatus = "Smelting remote unavailable"
+                task.wait(0.8)
+                return false
+            end
+
+            local fPos, fPrompt = findReachableFurnace()
+            QS.toolUpgradeStatus = ("Going to Furnace -> %dx %s"):format(plan.count, plan.barId)
+            QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+
+            local standPos = Vector3.new(fPos.X, fPos.Y + 2, fPos.Z + 4)
+            local okMove = moveToCFrame(CFrame.new(standPos), false, upgradeStillWanted)
+            if not okMove or not upgradeStillWanted() then return false end
+
+            local hrp = getHRP()
+            if not hrp or (hrp.Position - fPos).Magnitude > 13.5 then
+                -- Re-center closer to furnace prompt
+                local _, freshPP = findReachableFurnace()
+                fPrompt = freshPP or fPrompt
+                local ppPos = fPrompt and getPromptWorldPos(fPrompt, fPrompt.Parent) or fPos
+                moveToCFrame(CFrame.new(ppPos.X, ppPos.Y + 1.5, ppPos.Z + 3), false, upgradeStillWanted)
+            end
+            hrp = getHRP()
+            if not hrp or (hrp.Position - fPos).Magnitude > 13.5 then
+                task.wait(0.4)
+                return false
+            end
+
+            -- Wait if a previous furnace session is still active
+            local okInfo, info = pcall(function() return smeltFn:InvokeServer("Info") end)
+            if okInfo and type(info) == "table" and info.Session ~= nil then
+                QS.toolUpgradeStatus = "Waiting active furnace session..."
+                QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+                local wt = os.clock()
+                while upgradeStillWanted() and (os.clock() - wt) < 15 do
+                    local okI2, i2 = pcall(function() return smeltFn:InvokeServer("Info") end)
+                    if not okI2 or type(i2) ~= "table" or i2.Session == nil then break end
+                    task.wait(0.45)
+                end
+            end
+
+            QS.toolUpgradeStatus = ("Smelting %dx %s (%s)"):format(plan.count, plan.barId, plan.forMetal)
+            QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+
+            local okStart, res = pcall(function() return smeltFn:InvokeServer("Start", plan.barId, plan.count) end)
+            if not (okStart and type(res) == "table" and res.Ok) then
+                -- Retry once after opening the furnace prompt in case server requires session open
+                local _, freshPP = findReachableFurnace()
+                if freshPP and freshPP.Enabled then
+                    pcall(triggerPrompt, freshPP, 0)
+                    task.wait(0.25)
+                    dismissSmeltAndCraftWindows()
+                    okStart, res = pcall(function() return smeltFn:InvokeServer("Start", plan.barId, plan.count) end)
+                end
+            end
+            if not (okStart and type(res) == "table" and res.Ok) then
+                QS.toolUpgradeStatus = "Smelt failed: " .. tostring(type(res) == "table" and res.Msg or "retry")
+                QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+                task.wait(0.8)
+                return false
+            end
+
+            -- Stay next to the furnace until all requested bars finish smelting
+            local maxWait = math.max(5, plan.count * (tonumber(plan.timePerBar) or 2.0) + 6)
+            local t0 = os.clock()
+            while upgradeStillWanted() and (os.clock() - t0) < maxWait do
+                local countsNow = readInventorySnapshot()
+                local barsNow = countsNow[plan.barId] or 0
+                QS.toolUpgradeStatus = ("Smelting %s (%d/%d)"):format(plan.barId, barsNow, plan.targetBars)
+                QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+                if barsNow >= plan.targetBars then break end
+                local okChk, chk = pcall(function() return smeltFn:InvokeServer("Info") end)
+                if okChk and type(chk) == "table" and chk.Session == nil and (os.clock() - t0) > 1.2 then
+                    break
+                end
+                task.wait(0.4)
+            end
+            pcall(function() smeltFn:InvokeServer("Close") end)
+            dismissSmeltAndCraftWindows()
+            return true
+        end
+
+        local function craftToolAtForge(plan)
+            local Events = type(ClientCtx.getEvents) == "function" and ClientCtx.getEvents() or nil
+            if not Events or not Events.Server or type(Events.Server.Fire) ~= "function" then
+                QS.toolUpgradeStatus = "Events.Server unavailable"
+                task.wait(0.8)
+                return false
+            end
+
+            QS.toolUpgradeStatus = ("Going to Sutz -> Craft %s"):format(plan.label)
+            QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+
+            local arrived = travelToNPC("Sutz the Blacksmith", 12)
+            if not arrived and upgradeStillWanted() then
+                moveToCFrame(CFrame.new(SUTZ_FORGE_POS.X, SUTZ_FORGE_POS.Y + 2, SUTZ_FORGE_POS.Z + 3), false, upgradeStillWanted)
+            end
+            if not upgradeStillWanted() then return false end
+
+            QS.toolUpgradeStatus = ("Crafting %s..."):format(plan.label)
+            QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+
+            local function fireCraftAndWait()
+                pcall(function() Events.Server:Fire("CraftingServer", "Craft", plan.uid) end)
+                local wt = os.clock()
+                while upgradeStillWanted() and (os.clock() - wt) < 2.8 do
+                    local _, ownedNow = readInventorySnapshot()
+                    if ownedNow[plan.uid] then return true end
+                    task.wait(0.18)
+                end
+                return false
+            end
+
+            if fireCraftAndWait() then
+                notify("Auto Upgrade Tools", "Crafted " .. plan.label .. "!", 3)
+                return true
+            end
+
+            -- Fallback: nudge Sutz TalkPrompt once in case server expects Forge interaction, then retry
+            local sutzNpc = select(1, getLiveNpc("Sutz the Blacksmith"))
+            local pp = sutzNpc and (findPromptIn(sutzNpc, "TalkPrompt") or findPromptIn(sutzNpc))
+            if pp and pp.Enabled then
+                pcall(triggerPrompt, pp, 0)
+                task.wait(0.25)
+            end
+            local okCraft = fireCraftAndWait()
+            dismissSmeltAndCraftWindows()
+            if okCraft then
+                notify("Auto Upgrade Tools", "Crafted " .. plan.label .. "!", 3)
+            end
+            return okCraft
+        end
+
+        local function findNearestUpgradeNode(kind, targetName)
+            local hrp = getHRP()
+            if not hrp then return nil end
+            local myPos = hrp.Position
+            local spawners = Workspace:FindFirstChild("Spawners")
+            local resFolder = spawners and spawners:FindFirstChild("Resources")
+            local folder = resFolder and resFolder:FindFirstChild(kind == "Ore" and "Ores" or "Trees")
+            if not folder then return nil end
+
+            local now = os.clock()
+            local best, bestD = nil, math.huge
+            local gd = getGatherData()
+            local myTier = getBestGatherToolTier(kind)
+
+            for _, inst in ipairs(folder:GetChildren()) do
+                if (gatherBlacklist[inst] or 0) <= now then
+                    local matched = (kind == "Ore")
+                        and (oreDisplayName(inst) == targetName)
+                        or (treeCategoryName(inst) == targetName)
+                    if matched then
+                        local hp = tonumber(inst:GetAttribute("Health"))
+                        if not hp or hp > 0 then
+                            local pp = findPromptIn(inst)
+                            if pp and pp.Enabled and not checkAndBlacklistHoneypot(inst, pp) then
+                                local nodeTier = 0
+                                if kind == "Ore" then
+                                    local _, t = oreDisplayName(inst)
+                                    nodeTier = t
+                                else
+                                    local tid = tostring(inst:GetAttribute("TreeId") or inst.Name)
+                                    nodeTier = tonumber(gd and gd.TreeTier and gd.TreeTier[tid]) or 1
+                                end
+                                local canMine = (type(gd) ~= "table" or type(gd.CanGather) ~= "function")
+                                    or (select(2, pcall(gd.CanGather, myTier, nodeTier)) ~= false)
+                                if canMine then
+                                    local pos = getPromptWorldPos(pp, inst)
+                                    if pos then
+                                        local d = (pos - myPos).Magnitude
+                                        if d < bestD then
+                                            bestD = d
+                                            best = { inst = inst, kind = kind, pos = pos, dist = d, prompt = pp, isHold = true }
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            return best
+        end
+
+        local function gatherResourceForUpgrade(plan)
+            local kind = (plan.action == "MINE") and "Ore" or "Tree"
+            local targetName = (kind == "Ore") and plan.oreName or plan.treeCat
+            local verb = (kind == "Ore") and "Mining" or "Chopping"
+
+            local target = findNearestUpgradeNode(kind, targetName)
+            if not target then
+                local anchors = RESOURCE_ZONE_ANCHORS[targetName]
+                if type(anchors) == "table" and #anchors > 0 then
+                    upgradeAnchorIdx = (upgradeAnchorIdx % #anchors) + 1
+                    local anchorPos = anchors[upgradeAnchorIdx]
+                    local hrpCur = getHRP()
+                    if hrpCur and (hrpCur.Position - anchorPos).Magnitude > 130 then
+                        QS.toolUpgradeStatus = ("Seeking %s (%d/%d %s)"):format(targetName, plan.haveRaw, plan.needRaw, plan.rawId)
+                        QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+                        local isIndoor = (kind == "Ore") and (INDOOR_UPGRADE_ORES[targetName] == true)
+                        local targetY = isIndoor and (anchorPos.Y + 2) or (findGroundY(anchorPos.X, anchorPos.Z, anchorPos.Y + 40) + 2)
+                        moveToCFrame(CFrame.new(anchorPos.X, targetY, anchorPos.Z), false, upgradeStillWanted)
+                        task.wait(0.35)
+                        return true
+                    end
+                end
+                QS.toolUpgradeStatus = ("Waiting %s respawn (%d/%d)"):format(targetName, plan.haveRaw, plan.needRaw)
+                QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+                task.wait(0.6)
+                return true
+            end
+
+            if not S.farm.enabled and not S.quests.autoStoryQuest and type(ClientCtx.clearCombatHold) == "function" then
+                ClientCtx.clearCombatHold()
+            end
+            if checkAndBlacklistHoneypot(target.inst, target.prompt) then
+                return true
+            end
+
+            local destCF = computeGatherStandCF(target)
+            if not destCF then
+                gatherBlacklist[target.inst] = os.clock() + 20
+                return true
+            end
+
+            QS.toolUpgradeStatus = ("%s %s (%d/%d) -> %s"):format(verb, targetName, plan.haveRaw, plan.needRaw, plan.forMetal)
+            QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+
+            local okMove = moveToCFrame(destCF, false, upgradeStillWanted)
+            if not okMove or not upgradeStillWanted() or not target.inst.Parent then
+                task.wait(0.15)
+                return false
+            end
+
+            local livePos = getPromptWorldPos(target.prompt, target.inst)
+            local maxAct = (target.prompt and target.prompt.MaxActivationDistance) or 8
+            local hrpNow = getHRP()
+            local treeOutside = (kind == "Tree")
+            if livePos and hrpNow and ((hrpNow.Position - livePos).Magnitude > (maxAct - 0.3)
+                or (treeOutside and not isTreeGatherPositionClear(target, hrpNow.Position))) then
+                local retryCF = computeGatherStandCF(target)
+                if retryCF then
+                    moveToCFrame(retryCF, false, upgradeStillWanted)
+                end
+                hrpNow = getHRP()
+                livePos = getPromptWorldPos(target.prompt, target.inst)
+                if not retryCF or (livePos and hrpNow and ((hrpNow.Position - livePos).Magnitude > maxAct
+                    or (treeOutside and not isTreeGatherPositionClear(target, hrpNow.Position)))) then
+                    gatherBlacklist[target.inst] = os.clock() + 15
+                    return true
+                end
+            end
+
+            if target.prompt and target.prompt.Parent and target.prompt.Enabled then
+                if checkAndBlacklistHoneypot(target.inst, target.prompt) then return true end
+                local pp = target.prompt
+                local startHp = tonumber(target.inst:GetAttribute("Health")) or 20
+                local lastHp = startHp
+                local t0 = os.clock()
+                local lastDropAt = t0
+                pcall(function() pp:InputHoldBegin() end)
+                while upgradeStillWanted() and target.inst.Parent do
+                    local hpNow = tonumber(target.inst:GetAttribute("Health"))
+                    local now = os.clock()
+                    if (hpNow and hpNow <= 0) or not pp.Enabled then break end
+                    if hpNow and hpNow < lastHp then
+                        lastHp = hpNow
+                        lastDropAt = now
+                    end
+                    QS.toolUpgradeStatus = ("%s %s (%d HP) [%d/%d]"):format(verb, targetName, math.ceil(hpNow or 0), plan.haveRaw, plan.needRaw)
+                    QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+                    if (now - lastDropAt) > 6.5 or (now - t0) > 55 then
+                        if lastHp >= startHp then
+                            gatherBlacklist[target.inst] = now + 30
+                        end
+                        break
+                    end
+                    local hrp = getHRP()
+                    local curPos = getPromptWorldPos(pp, target.inst) or target.pos
+                    if hrp and ((hrp.Position - curPos).Magnitude > (maxAct - 0.6)
+                        or (treeOutside and not isTreeGatherPositionClear(target, hrp.Position))) then
+                        local recoveryCF = computeGatherStandCF(target)
+                        if not recoveryCF then gatherBlacklist[target.inst] = now + 20; break end
+                        if not moveToCFrame(recoveryCF, false, upgradeStillWanted) then break end
+                    end
+                    task.wait(0.18)
+                end
+                pcall(function() pp:InputHoldEnd() end)
+                local endHp = tonumber(target.inst:GetAttribute("Health"))
+                if not target.inst.Parent or not pp.Enabled or (endHp and endHp < startHp) then
+                    QS.nodesGathered = QS.nodesGathered + 1
+                else
+                    gatherBlacklist[target.inst] = os.clock() + 20
+                end
+            end
+            task.wait(0.2)
+            return true
+        end
+
+        runToolUpgradeStep = function()
+            local invCounts, ownedTools = readInventorySnapshot()
+            local plan = computeToolUpgradePlan({
+                playerLevel      = tonumber(getStatVal("Level")) or 1,
+                scope            = S.gather.upgradeToolScope,
+                equippedPickTier = getBestGatherToolTier("Ore"),
+                equippedAxeTier  = getBestGatherToolTier("Tree"),
+                ownedTools       = ownedTools,
+                invCounts        = invCounts,
+            })
+
+            if plan.action == "DONE" then
+                stopAutoUpgrade(plan.reason, true)
+                return
+            elseif plan.action == "EQUIP" then
+                equipToolByInstance(plan)
+            elseif plan.action == "CRAFT" then
+                craftToolAtForge(plan)
+            elseif plan.action == "SMELT" then
+                smeltBarAtFurnace(plan)
+            elseif plan.action == "MINE" or plan.action == "CHOP" then
+                gatherResourceForUpgrade(plan)
+            else
+                QS.toolUpgradeStatus = tostring(plan.reason or "Checking...")
+                QS.gatherStatus = "Upgrade: " .. QS.toolUpgradeStatus
+                task.wait(0.5)
+            end
+        end
+    end
 
     spawnLoop("AutoGather", function()
-        S.gather.enabled = (S.gather.mineEnabled == true) or (S.gather.chopEnabled == true) or (S.gather.harvestEnabled == true)
+        S.gather.enabled = (S.gather.mineEnabled == true) or (S.gather.chopEnabled == true) or (S.gather.harvestEnabled == true) or (S.gather.autoUpgradeTools == true)
         if not S.gather.enabled or isGuardPaused() then
             QS.gatherStatus = S.gather.enabled and "Paused" or "Idle"
+            if not S.gather.autoUpgradeTools then
+                local curUpg = tostring(QS.toolUpgradeStatus or "")
+                if curUpg ~= "" and curUpg:sub(1, 3) ~= "Max" and curUpg:sub(1, 7) ~= "Need Lv" then
+                    QS.toolUpgradeStatus = "Idle"
+                end
+            end
             task.wait(0.35)
             return
         end
@@ -2609,6 +3366,13 @@ do (function()
         if #findAggressiveHiveBees() > 0 then
             clearHiveBeesIfAny(0)
             task.wait(0.1)
+            return
+        end
+
+        -- 1-click Auto Upgrade Tools takes clean priority while active so transit never conflicts
+        if S.gather.autoUpgradeTools == true and type(runToolUpgradeStep) == "function" then
+            runToolUpgradeStep()
+            task.wait(0.15)
             return
         end
 

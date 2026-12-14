@@ -2009,8 +2009,10 @@ do (function()
             and ((destCF.Position.Y - hrp.Position.Y) > 6.5
                 or (isRangedPre and (destCF.Position - hrp.Position).Magnitude > 10 and not hasRangedLOS(hrp.Position, destCF.Position, target)))
             and (os.clock() - (CombatState._lastCliffTransitAt or 0)) >= 2.0
-        if S.farm.movementGuard and hrp and destCF
-            and ((destCF.Position - hrp.Position).Magnitude > approachThreshold or needCliffClimb)
+        local grottoCross = type(ClientCtx.isInMossrootGrottoPos) == "function" and hrp and destCF
+            and (ClientCtx.isInMossrootGrottoPos(hrp.Position) ~= ClientCtx.isInMossrootGrottoPos(destCF.Position))
+        if (S.farm.movementGuard or grottoCross) and hrp and destCF
+            and ((destCF.Position - hrp.Position).Magnitude > approachThreshold or needCliffClimb or grottoCross)
             and type(ClientCtx.getSurfaceTransitLeg) == "function" then
             if not armCombatMovementGuard() then return false end
             if needCliffClimb then CombatState._lastCliffTransitAt = os.clock() end
@@ -2018,7 +2020,7 @@ do (function()
             CombatState.approachActive = true
             local targetPos = getModelPos(target)
             local transitGoal = (needCliffClimb or isHoverFarmMode) and destCF or (targetPos and CFrame.new(targetPos) or destCF)
-            local stopDist = (isRangedPre and not needCliffClimb) and math.max((tonumber(S.farm.dist) or 16) + 10, 44) or nil
+            local stopDist = (isRangedPre and not needCliffClimb and not grottoCross) and math.max((tonumber(S.farm.dist) or 16) + 10, 44) or nil
             local arrived = transitGoal and ClientCtx.moveToCFrame(transitGoal, false, stopDist and function()
                 if not isAliveEpoch() or not isMobAlive(target) or CombatState.playerGuardPaused or CombatState.acAlertPaused or CombatState.movement.blocked then
                     return false
@@ -2170,7 +2172,7 @@ do (function()
                         local pos = getBossWorldPos and getBossWorldPos(b)
                         if pos then return pos end
                         if b.x and b.z then
-                            local gy = ClientCtx.findGroundY(b.x, b.z, 550)
+                            local gy = tonumber(b.y) or ClientCtx.findGroundY(b.x, b.z, 550)
                             return { X = b.x, Y = gy, Z = b.z }
                         end
                         return nil

@@ -510,6 +510,8 @@ local S = {
         mineArea       = "All Areas", -- All Areas | Current Area | Glimmerdeep Cavern | Silvervein Mine | Goblin Warrens | Hearthvale East | Gloomfen North | Fangwood Ridge | Hearthvale
         mineAreaRadius = 220,
         mineAnchorPos  = nil,
+        autoUpgradeTools = false,
+        upgradeToolScope = "Both (Pickaxe + Axe)", -- Both (Pickaxe + Axe) | Pickaxe Only | Axe Only
     },
     session = {
         autoReconnect  = false,
@@ -654,17 +656,17 @@ local ELD = {
     },
     BOSSES = {
         { id = "Deer",           name = "Stag King",          level = 10, zone = "Hearthvale",    x = 1050,  z = 120 },
-        { id = "Boss Goblin",    name = "Goblin Warlord",     level = 20, zone = "GoblinWarrens", x = 1300,  z = -850 },
-        { id = "Mossback",       name = "Mossback",           level = 18, zone = "Fangwood",      x = 1090,  z = 960 },
+        { id = "Boss Goblin",    name = "Goblin Warlord",     level = 20, zone = "GoblinWarrens", x = 1300,  y = -84,  z = -850 },
+        { id = "Mossback",       name = "Mossback",           level = 18, zone = "Fangwood",      x = 1068,  y = -296, z = 960 },
         { id = "Mutant Bear",    name = "Mutant Bear",        level = 20, zone = "Fangwood",      x = 1520,  z = 1240 },
         { id = "Greyhowl",       name = "Greyhowl",           level = 22, zone = "Fangwood",      x = 1776,  z = 1880 },
-        { id = "Centipede Boss", name = "Great Centipede",    level = 30, zone = "Viperstone",    x = 670,   z = 1835 },
-        { id = "Bloodmother",    name = "Bloodmother",        level = 33, zone = "Gloomfen",      x = -2040, z = 228 },
+        { id = "Centipede Boss", name = "Great Centipede",    level = 30, zone = "Viperstone",    x = 670,   y = 54,   z = 1835 },
+        { id = "Bloodmother",    name = "Bloodmother",        level = 33, zone = "Gloomfen",      x = -2040, y = 80,   z = 228 },
         { id = "Snake",          name = "Hydra",              level = 40, zone = "HydraLair",     x = -2482, z = -709 },
         { id = "Werebear",       name = "Werebear (WB)",      level = 50, zone = "Fangwood",      x = 1915,  z = 1475 },
         { id = "Dragon",         name = "Magma Dragon (WB)",  level = 50, zone = "Viperstone",    x = -420,  z = 850 },
         { id = "Golem",          name = "Colossus (WB)",      level = 50, zone = "Gloomfen",      x = -1116, z = -1268 },
-        { id = "Skeleton King",   name = "Skeleton King (WB)", level = 50, zone = "Bonegrave",     x = -1015, z = -1790 },
+        { id = "Skeleton King",   name = "Skeleton King (WB)", level = 50, zone = "Bonegrave",     x = -1509, y = -165, z = -1878 },
         { id = "Shellbreaker",        name = "Shellbreaker",        level = 50, zone = "Sea" },
         { id = "BeastforgeTitan",     name = "Beastforge Titan",    level = 50, zone = "Hearthvale",    x = 2075,  z = 180 },
         -- Verified from CombatCurve / DropData / PowerClashData (dynamic spawner, resolved via getBossWorldPos)
@@ -1225,7 +1227,8 @@ local function getBossWorldPos(boss, requireLive)
 
     if tonumber(boss.x) and tonumber(boss.z) then
         local x, z = tonumber(boss.x), tonumber(boss.z)
-        local pos = Vector3.new(x, findGroundY(x, z, 550), z)
+        local y = tonumber(boss.y) or findGroundY(x, z, 550)
+        local pos = Vector3.new(x, y, z)
         return pos, false, myPos and (pos - myPos).Magnitude or 0, nil
     end
     return nil
@@ -2606,6 +2609,7 @@ ClientCtx.getEquippedToolInfo = getEquippedToolInfo
 ClientCtx.getWeaponCategory   = getWeaponCategory
 ClientCtx.findGroundY    = findGroundY
 ClientCtx.getBossWorldPos = getBossWorldPos
+ClientCtx.isInMossrootGrottoPos = isInMossrootGrottoPos
 ClientCtx.cancelMove     = cancelMove
 ClientCtx.setSwimHold    = setSwimHold
 ClientCtx.setPhysicsHold = setPhysicsHold

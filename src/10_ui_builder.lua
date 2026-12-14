@@ -750,7 +750,7 @@ do
     -- ========================================================================
     do
         local function syncGatherToggle()
-            S.gather.enabled = (S.gather.mineEnabled or S.gather.chopEnabled or S.gather.harvestEnabled) and true or false
+            S.gather.enabled = (S.gather.mineEnabled or S.gather.chopEnabled or S.gather.harvestEnabled or S.gather.autoUpgradeTools) and true or false
             if S.gather.enabled and type(ClientCtx.resetCombatMovement) == "function" then
                 ClientCtx.resetCombatMovement()
             end
@@ -834,6 +834,26 @@ do
             { "Relics & drops", "relicsDrops" },
         })
         bindMulti(depHarv, "HarvestHerbs", "Herb Filter", S.gather, "herbTargets", { "Moss", "Cotton", "Vitalcap", "Honeycomb", "Pineroot", "Glowcap", "Emberthorn" }, "Empty = all herbs")
+
+        gbLeft:AddDivider()
+        local tgUpgradeTools = gbLeft:AddToggle("AutoUpgradeTools", {
+            Text = "Auto Upgrade Tools", Default = S.gather.autoUpgradeTools,
+            Tooltip = "1-click: gathers ores/logs, smelts bars, crafts & equips the highest Pickaxe/Axe usable for your level",
+            Callback = function(v)
+                S.gather.autoUpgradeTools = v
+                syncGatherToggle()
+            end,
+        })
+        ClientCtx.Toggles.AutoUpgradeTools = tgUpgradeTools
+        local depUpgradeTools = gbLeft:AddDependencyBox()
+        depUpgradeTools:SetupDependencies({ { tgUpgradeTools, true } })
+        depUpgradeTools:AddDropdown("UpgradeToolScope", {
+            Text = "Upgrade Target", Default = S.gather.upgradeToolScope,
+            Values = { "Both (Pickaxe + Axe)", "Pickaxe Only", "Axe Only" },
+            Tooltip = "Choose whether to upgrade both Pickaxe and Axe, or only one",
+            Callback = function(v) S.gather.upgradeToolScope = v end,
+        })
+        ui.lblToolUpgrade = gbLeft:AddLabel("Tools: Pick T0 · Axe T0 | Idle", true)
 
         gbLeft:AddDivider()
         gbLeft:AddSlider("GatherRange", {
@@ -1542,6 +1562,11 @@ do
                 ui.lblQuestStatus:SetText(("Rank %s (%d/%d) | Hunt: %s | Bounty: %s"):format(qs.guildRank, qs.guildDone, qs.guildTotal, qs.activeHuntText, qs.bountyText))
                 local trapSuffix = ((tonumber(qs.honeypotsSkipped) or 0) > 0) and (" | Traps: " .. tostring(qs.honeypotsSkipped)) or ""
                 ui.lblGatherStatus:SetText(("Gather: %s | Nodes: %d | Chests: %d%s"):format(tostring(qs.gatherStatus or "Idle"), tonumber(qs.nodesGathered) or 0, tonumber(qs.chestsLooted) or 0, trapSuffix))
+                if ui.lblToolUpgrade then
+                    local pt = type(ClientCtx.getBestGatherToolTier) == "function" and ClientCtx.getBestGatherToolTier("Ore") or 0
+                    local at = type(ClientCtx.getBestGatherToolTier) == "function" and ClientCtx.getBestGatherToolTier("Tree") or 0
+                    ui.lblToolUpgrade:SetText(("Tools: Pick T%d · Axe T%d | %s"):format(pt, at, tostring(qs.toolUpgradeStatus or "Idle")))
+                end
             end
 
             local fs = ClientCtx.FishState
