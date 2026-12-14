@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.0",
+    Version       = "2.1",
     Edition       = "Free", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = false,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.0",
+    version = "2.1",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -20506,17 +20506,69 @@ end
         return LocalPlayer.Character ~= nil and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") ~= nil
     end
 
+    local function findEldforgeLoadingGui()
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then return nil end
+        local g = pg:FindFirstChild("gui")
+        if g and g:FindFirstChild("Details") then
+            local det = g.Details
+            if det:FindFirstChild("container") and det.container:FindFirstChild("loadBar") then
+                local bg = g:FindFirstChild("Background")
+                local detOn = (det:IsA("ScreenGui") and det.Enabled) or (g:IsA("ScreenGui") and g.Enabled)
+                local bgOn = (bg and bg:IsA("ScreenGui") and bg.Enabled) or false
+                if detOn or bgOn then
+                    return g
+                end
+            end
+        end
+        return nil
+    end
+
+    local function dismissStuckLoadingScreen(forceHide)
+        local lg = findEldforgeLoadingGui()
+        if not lg then return false end
+        local det = lg:FindFirstChild("Details")
+        local bg = lg:FindFirstChild("Background")
+        local skip = det and det:FindFirstChild("container") and det.container:FindFirstChild("skip")
+        local skipBtn = skip and skip:FindFirstChild("Button")
+        if skipBtn and skip.Visible and type(firesignal) == "function" then
+            pcall(firesignal, skipBtn.MouseButton1Click)
+            return true
+        end
+        if forceHide then
+            if det and det:IsA("ScreenGui") then pcall(function() det.Enabled = false end) end
+            if bg and bg:IsA("ScreenGui") then pcall(function() bg.Enabled = false end) end
+            if lg:IsA("ScreenGui") then pcall(function() lg.Enabled = false end) end
+            return true
+        end
+        return false
+    end
+
     function ClientCtx.tryAutoPickSlot(forceRun)
         if not isAliveEpoch() then return false, "unloaded" end
         if not forceRun and not (S.session and S.session.autoPickSlot) then return false, "disabled" end
         if autoSlotRunning then return false, "busy" end
         if ClientCtx.isCharacterDeployed() then
+            dismissStuckLoadingScreen(true)
             autoSlotDoneThisBoot = true
             return true, "already_deployed"
         end
 
         autoSlotRunning = true
         local okRun, resA, resB = pcall(function()
+            -- Wait briefly for Eldforge's preloader LoadingScreen to finish (or click its Skip button)
+            local tLoad = os.clock()
+            while isAliveEpoch() and findEldforgeLoadingGui() and (os.clock() - tLoad) < 10 do
+                if dismissStuckLoadingScreen(false) then
+                    task.wait(0.6)
+                    break
+                end
+                task.wait(0.25)
+            end
+            if findEldforgeLoadingGui() then
+                dismissStuckLoadingScreen(true)
+            end
+
             local ProfileUtil, Events, CombatUtils
             local tWait = os.clock()
             while isAliveEpoch() and (os.clock() - tWait) < 15 do
@@ -20570,7 +20622,7 @@ end
             end
 
             notify("Auto Slot", "Deploying character...", 2.5)
-            -- Prefer the game's MainMenuController.Deploy() so camera, audio, and UIStateManager transition cleanly
+            -- Run MainMenuController.Deploy() asynchronously so a rejected DeployServer never deadlocks autoSlotRunning
             local deployedViaCtrl = false
             local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
             local hud = pg and pg:FindFirstChild("HUD")
@@ -20580,18 +20632,31 @@ end
             if mmMod and mmMod:IsA("ModuleScript") then
                 local okReq, mmCtrl = pcall(require, mmMod)
                 if okReq and type(mmCtrl) == "table" and type(mmCtrl.Deploy) == "function" then
-                    deployedViaCtrl = pcall(mmCtrl.Deploy)
+                    deployedViaCtrl = true
+                    task.spawn(pcall, mmCtrl.Deploy)
                 end
             end
 
             local tDep = os.clock()
-            local fallbackFired = false
+            local fallbackCount = 0
             while isAliveEpoch() and (os.clock() - tDep) < 12 do
                 if CombatUtils:IsDeployed(LocalPlayer.Character) then
+                    dismissStuckLoadingScreen(true)
+                    if mmMod and mmMod:IsA("ModuleScript") then
+                        local okReq, mmCtrl = pcall(require, mmMod)
+                        if okReq and type(mmCtrl) == "table" then
+                            if type(mmCtrl.Toggle) == "function" then pcall(mmCtrl.Toggle, false) end
+                            if type(mmCtrl.ToggleCameraTracking) == "function" then pcall(mmCtrl.ToggleCameraTracking, false) end
+                        end
+                    end
                     return true, "deployed"
                 end
-                if (not deployedViaCtrl or (os.clock() - tDep) >= 4.0) and not fallbackFired then
-                    fallbackFired = true
+                local elapsed = os.clock() - tDep
+                if (not deployedViaCtrl and fallbackCount == 0)
+                    or (fallbackCount == 0 and elapsed >= 3.0)
+                    or (fallbackCount == 1 and elapsed >= 7.0) then
+                    fallbackCount = fallbackCount + 1
+                    dismissStuckLoadingScreen(true)
                     pcall(function() Events.Server:Fire("DeployServer") end)
                 end
                 task.wait(0.2)
