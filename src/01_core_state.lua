@@ -425,7 +425,12 @@ local S = {
         instaKillMaxAttempts = 10,
         instaKillVis   = false,
         bossRoute      = false,
+        bossOrder      = "Priority",    -- Priority | Rotation | Nearest
         bossTargets    = {},
+        bossPrio1      = "None",
+        bossPrio2      = "None",
+        bossPrio3      = "None",
+        bossPrio4      = "None",
         prioritizeXmasMobs = false,
         autoSpiderUnleash = true,
     },
@@ -542,6 +547,27 @@ local S = {
         autoCast       = true,
         autoReel       = true,
         locationMode   = "Nearest Water", -- Nearest Water | Hearthvale Dock | Jade Lake
+    },
+    xmas = {
+        autoCycle          = false,
+        autoFarmKeys       = false,
+        keyFarmMethod      = "Festive + Bosses", -- Festive + Bosses | World Bosses (30%) | Festive Mobs (5%)
+        targetKeys         = 1,
+        autoEnterRift      = false,
+        autoRiftMobs       = false,
+        riftDropFocus      = "All Mobs", -- All Mobs | Cape Drops (Pelt + Wick) | Frostbitten Pelt | Ember Wick | Bosses Only
+        autoKrampus        = true,
+        autoCoalgrin       = true,
+        autoSnowCotton     = false,
+        autoCraftCape      = false,
+        autoWarmup         = true,
+        warmupThreshold    = 30,
+        autoEscapeSpecials = true,
+        krampusAlert       = true,
+        krampusGateEsp     = true,
+        autoClaimDaily     = true,
+        autoOpenCapsules   = false,
+        capsuleKeepCandy   = 0,
     },
     player = {
         wsEnabled      = false,
@@ -669,7 +695,7 @@ local ELD = {
         { name = "Bonegrave",     display = "Bonegrave (Lv 40-50)",    level = {40, 50}, center = Vector3.new(-1020, 80, -1750) },
     },
     BOSSES = {
-        { id = "Deer",           name = "Stag King",          level = 10, zone = "Hearthvale",    x = 1050,  z = 120 },
+        { id = "Deer",           name = "Stag King",          level = 10, zone = "Hearthvale",    x = 1800,  y = -83,  z = -280 },
         { id = "Boss Goblin",    name = "Goblin Warlord",     level = 20, zone = "GoblinWarrens", x = 1300,  y = -84,  z = -850 },
         { id = "Mossback",       name = "Mossback",           level = 18, zone = "Fangwood",      x = 1068,  y = -296, z = 960 },
         { id = "Mutant Bear",    name = "Mutant Bear",        level = 20, zone = "Fangwood",      x = 1520,  z = 1240 },
@@ -683,8 +709,8 @@ local ELD = {
         { id = "Skeleton King",   name = "Skeleton King (WB)", level = 50, zone = "Bonegrave",     x = -1509, y = -165, z = -1878 },
         { id = "Shellbreaker",        name = "Shellbreaker",        level = 50, zone = "Sea" },
         { id = "BeastforgeTitan",     name = "Beastforge Titan",    level = 50, zone = "Hearthvale",    x = 2075,  z = 180 },
-        -- Verified from CombatCurve / DropData / PowerClashData (dynamic spawner, resolved via getBossWorldPos)
-        { id = "Bandit Duelist",      name = "Bandit Duelist",      level = 24, zone = "Mainland" },
+        -- Verified from CombatCurve / DropData / PowerClashData (server-side dynamic spawn, no client WildPoint; patrols Fangwood & caches observed pos)
+        { id = "Bandit Duelist",      name = "Bandit Duelist",      level = 24, zone = "Fangwood" },
         -- Verified from XmasBossData (Xmas Snow Rift / Red Gate)
         { id = "KrampusClaus",        name = "Krampus Claus",       level = 50, zone = "XmasRift" },
         { id = "Coalgrin",            name = "Coalgrin",            level = 50, zone = "XmasRift" },
@@ -969,6 +995,14 @@ local function getAllMobs(maxDist)
         if trialsFolder then
             for _, desc in ipairs(trialsFolder:GetDescendants()) do
                 if desc:IsA("Model") and (desc:GetAttribute("AddonBoss") == true or desc:GetAttribute("NPC") == true) then
+                    pushMob(desc)
+                end
+            end
+        end
+        local xmasBossFolder = Workspace:FindFirstChild("XmasBossK0812b")
+        if xmasBossFolder then
+            for _, desc in ipairs(xmasBossFolder:GetDescendants()) do
+                if desc:IsA("Model") and (desc:FindFirstChildOfClass("Humanoid") or desc:GetAttribute("MobBoss") == true or desc:GetAttribute("NPC") == true) then
                     pushMob(desc)
                 end
             end
@@ -1864,6 +1898,8 @@ ClientCtx.TransitGuardProfiles = transitProfiles
 ClientCtx.resetTransitSpeedCap = function()
     _globalTransitSpeedCap = nil
     _airborneSince = nil
+    table.clear(transitProfiles)
+    table.clear(transitProfileOrder)
 end
 
 local _sprintCtrlCached = nil
@@ -2092,6 +2128,15 @@ local function wantsMossrootGrottoPos(p)
     return isInsideXZ(p, MOSSROOT_GROTTO.min, MOSSROOT_GROTTO.max) and p.Y <= -220 and p.Y >= -340
 end
 
+local function needsDeepCaveTransit(fromPos, toPos)
+    if not fromPos or not toPos then return false end
+    local flatDist = Vector3.new(toPos.X - fromPos.X, 0, toPos.Z - fromPos.Z).Magnitude
+    if flatDist <= 55 then return false end
+    local fromDeep = (fromPos.Y < -90) and not isInMossrootGrottoPos(fromPos)
+    local toDeep   = (toPos.Y < -90)   and not wantsMossrootGrottoPos(toPos)
+    return fromDeep or toDeep
+end
+
 local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
     if typeof(targetCF) ~= "CFrame" then return false end
     if type(ClientCtx.releaseFallExemption) == "function" then
@@ -2157,20 +2202,31 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
     end
 
     -- Deep underground cave safety (e.g. Bonegrave Crypt at Y = -175):
-    -- Never fly a diagonal chord across Y < -92 outside the cave footprint (triggers Void rescue k1112t).
-    -- Rise vertically inside the cave first when leaving, and fly at surface altitude first when entering.
+    -- Never fly a diagonal or horizontal chord across Y < -92 outside the cave footprint (triggers Void rescue k1112t).
+    -- Always rise vertically inside the origin cave before horizontal travel, and descend vertically into a deep cave.
     if not _viaCaveEntry then
         local sp = hrp.Position
         local tp = targetCF.Position
         local flatDist = Vector3.new(tp.X - sp.X, 0, tp.Z - sp.Z).Magnitude
-        if flatDist > 90 then
-            if sp.Y < -90 and not isInMossrootGrottoPos(sp) and tp.Y > -88 then
+        if flatDist > 55 then
+            local fromDeep = (sp.Y < -90) and not isInMossrootGrottoPos(sp)
+            local toDeep   = (tp.Y < -90) and not wantsMossrootGrottoPos(tp)
+            if fromDeep and toDeep then
+                local transitY = -55
+                local okRise = moveToCFrame(CFrame.new(sp.X, transitY, sp.Z), false, stillWanted, true)
+                if not okRise or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                local okOver = moveToCFrame(CFrame.new(tp.X, transitY, tp.Z), false, stillWanted, true)
+                if not okOver or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                return moveToCFrame(targetCF, false, stillWanted, true)
+            elseif fromDeep then
                 local riseY = math.max(tp.Y, -55)
                 local okRise = moveToCFrame(CFrame.new(sp.X, riseY, sp.Z), false, stillWanted, true)
                 if not okRise or not isAliveEpoch() then return false end
                 if stillWanted and not stillWanted() then return false end
                 return moveToCFrame(targetCF, false, stillWanted, true)
-            elseif tp.Y < -90 and not wantsMossrootGrottoPos(tp) and sp.Y > -88 then
+            elseif toDeep then
                 local approachY = math.max(sp.Y, -55)
                 local okOver = moveToCFrame(CFrame.new(tp.X, approachY, tp.Z), false, stillWanted, true)
                 if not okOver or not isAliveEpoch() then return false end
@@ -2278,24 +2334,30 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
             local correction = (curPos - lastCommandedCF.Position).Magnitude
             ClientCtx.MovementStatus.maxExternalDisplacement = math.max(ClientCtx.MovementStatus.maxExternalDisplacement, correction)
             if correction > 10 then
-                ClientCtx.MovementStatus.largeCorrections = ClientCtx.MovementStatus.largeCorrections + 1
-                profile.corrections = profile.corrections + 1
-                local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, 28)
-                local globalFloor = math.min(26, math.clamp(tonumber(S.ui.glideSpeed) or 26, 26, 65))
-                local newCap = math.max(minimum, globalFloor, speed * 0.5)
-                profile.speedCap = newCap
-                _globalTransitSpeedCap = math.min(_globalTransitSpeedCap or math.huge, newCap)
-                speed = math.min(speed, newCap)
-                ClientCtx.MovementStatus.effectiveSpeed = speed
-                ClientCtx.MovementStatus.globalSpeedCap = _globalTransitSpeedCap
-                ClientCtx.MovementStatus.adaptation = "CORRECTION_SPEED_BACKOFF"
+                local cls, action = "UNKNOWN", "CONTINUE"
                 if type(ClientCtx.classifyDisplacement) == "function" then
-                    local cls, action = ClientCtx.classifyDisplacement("GLIDE", curPos, lastCommandedCF.Position, {
+                    cls, action = ClientCtx.classifyDisplacement("GLIDE", curPos, lastCommandedCF.Position, {
                         correction = correction,
                         surfaceTravel = false,
                         hum = hum,
                     })
                     ClientCtx.MovementStatus.lastClassification = cls
+                end
+                if cls == "void-rescue" then
+                    ClientCtx.MovementStatus.reason = "VOID_RESCUE"
+                    break
+                elseif cls ~= "hub-ordered" and cls ~= "normal gameplay" then
+                    ClientCtx.MovementStatus.largeCorrections = ClientCtx.MovementStatus.largeCorrections + 1
+                    profile.corrections = profile.corrections + 1
+                    local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, 28)
+                    local globalFloor = math.min(26, math.clamp(tonumber(S.ui.glideSpeed) or 26, 26, 65))
+                    local newCap = math.max(minimum, globalFloor, speed * 0.5)
+                    profile.speedCap = newCap
+                    _globalTransitSpeedCap = math.min(_globalTransitSpeedCap or math.huge, newCap)
+                    speed = math.min(speed, newCap)
+                    ClientCtx.MovementStatus.effectiveSpeed = speed
+                    ClientCtx.MovementStatus.globalSpeedCap = _globalTransitSpeedCap
+                    ClientCtx.MovementStatus.adaptation = "CORRECTION_SPEED_BACKOFF"
                     if action == "STOP" then
                         ClientCtx.MovementStatus.reason = "REPEATED_CORRECTIONS"
                         break
@@ -2427,6 +2489,54 @@ ClientCtx.spawnLoop      = spawnLoop
 do
     local cmdSeq = 0
     local corrEvents = {}
+    ClientCtx.LastVoidRescueAt = 0
+    ClientCtx.LastVoidRescueMsg = nil
+
+    -- Listen for Eldforge's Void Rescue UI notification so server void-return teleports
+    -- are recognized as normal game rescues rather than anti-cheat server corrections.
+    task.spawn(function()
+        local ev = type(getEvents) == "function" and getEvents() or nil
+        if ev and ev.Client and type(ev.Client.Connect) == "function" then
+            regConn(ev.Client:Connect(function(kind, action, payload)
+                if kind == "UI" and action == "Notification" then
+                    local raw = (type(payload) == "table" and (payload.message or payload.text or payload.msg))
+                        or (type(payload) == "string" and payload) or ""
+                    local low = tostring(raw):lower()
+                    if low ~= "" and (
+                        low:find("void", 1, true)
+                        or low:find("fell", 1, true)
+                        or low:find("safe ground", 1, true)
+                        or low:find("brought back", 1, true)
+                        or low:find("returned to", 1, true)
+                        or low:find("rescued", 1, true)
+                        or low:find("out of bounds", 1, true)
+                        or low:find("under the map", 1, true)
+                    ) then
+                        ClientCtx.LastVoidRescueAt = os.clock()
+                        ClientCtx.LastVoidRescueMsg = tostring(raw)
+                    end
+                end
+            end))
+        end
+    end)
+
+    local HEARTHVALE_SPAWN_POS = Vector3.new(1694, -74, 159)
+    local function isVoidRescueDisplacement(actualPos, expectedPos, dist, now)
+        if dist > 40 and (now - (ClientCtx.LastVoidRescueAt or 0)) <= 3.5 then
+            return true
+        end
+        if dist > 120 and actualPos then
+            local nearHearthSpawn = (actualPos - HEARTHVALE_SPAWN_POS).Magnitude <= 145
+            local inSafeZone = LocalPlayer and tostring(LocalPlayer:GetAttribute("InSafeZone") or "") ~= ""
+            local wasLow = expectedPos and (expectedPos.Y < -88)
+            if (nearHearthSpawn and (wasLow or inSafeZone)) or (inSafeZone and wasLow) then
+                ClientCtx.LastVoidRescueAt = now
+                return true
+            end
+        end
+        return false
+    end
+
     ClientCtx.recordHubCommand = function(kind, fromPos, toPos)
         cmdSeq = cmdSeq + 1
         local now = os.clock()
@@ -2487,6 +2597,8 @@ do
             cls = "hub-ordered"
         elseif ctx.recentDamage == true then
             cls = "normal gameplay"
+        elseif isVoidRescueDisplacement(actualPos, expectedPos, dist, now) then
+            cls = "void-rescue"
         else
             local qState = ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.quarantineState
             if qState == "DEGRADED" or (ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.ready == false) then
@@ -2509,7 +2621,7 @@ do
                 serverUnverified = (cls == "confirmed server correction") or nil,
             }
         end
-        if cls ~= "hub-ordered" and cls ~= "normal gameplay" and dist > 14 then
+        if cls ~= "hub-ordered" and cls ~= "normal gameplay" and cls ~= "void-rescue" and dist > 14 then
             -- Debounce per-incident: a single rubberband often spans 2-3 frames or both GLIDE and CombatHold.
             local lastEv = corrEvents[#corrEvents]
             if lastEv and (now - lastEv.at) < 1.2 then
@@ -2676,6 +2788,7 @@ ClientCtx.getWeaponCategory   = getWeaponCategory
 ClientCtx.findGroundY    = findGroundY
 ClientCtx.getBossWorldPos = getBossWorldPos
 ClientCtx.isInMossrootGrottoPos = isInMossrootGrottoPos
+ClientCtx.needsDeepCaveTransit = needsDeepCaveTransit
 ClientCtx.cancelMove     = cancelMove
 ClientCtx.setSwimHold    = setSwimHold
 ClientCtx.setPhysicsHold = setPhysicsHold

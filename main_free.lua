@@ -425,7 +425,12 @@ local S = {
         instaKillMaxAttempts = 10,
         instaKillVis   = false,
         bossRoute      = false,
+        bossOrder      = "Priority",    -- Priority | Rotation | Nearest
         bossTargets    = {},
+        bossPrio1      = "None",
+        bossPrio2      = "None",
+        bossPrio3      = "None",
+        bossPrio4      = "None",
         prioritizeXmasMobs = false,
         autoSpiderUnleash = true,
     },
@@ -542,6 +547,27 @@ local S = {
         autoCast       = true,
         autoReel       = true,
         locationMode   = "Nearest Water", -- Nearest Water | Hearthvale Dock | Jade Lake
+    },
+    xmas = {
+        autoCycle          = false,
+        autoFarmKeys       = false,
+        keyFarmMethod      = "Festive + Bosses", -- Festive + Bosses | World Bosses (30%) | Festive Mobs (5%)
+        targetKeys         = 1,
+        autoEnterRift      = false,
+        autoRiftMobs       = false,
+        riftDropFocus      = "All Mobs", -- All Mobs | Cape Drops (Pelt + Wick) | Frostbitten Pelt | Ember Wick | Bosses Only
+        autoKrampus        = true,
+        autoCoalgrin       = true,
+        autoSnowCotton     = false,
+        autoCraftCape      = false,
+        autoWarmup         = true,
+        warmupThreshold    = 30,
+        autoEscapeSpecials = true,
+        krampusAlert       = true,
+        krampusGateEsp     = true,
+        autoClaimDaily     = true,
+        autoOpenCapsules   = false,
+        capsuleKeepCandy   = 0,
     },
     player = {
         wsEnabled      = false,
@@ -669,7 +695,7 @@ local ELD = {
         { name = "Bonegrave",     display = "Bonegrave (Lv 40-50)",    level = {40, 50}, center = Vector3.new(-1020, 80, -1750) },
     },
     BOSSES = {
-        { id = "Deer",           name = "Stag King",          level = 10, zone = "Hearthvale",    x = 1050,  z = 120 },
+        { id = "Deer",           name = "Stag King",          level = 10, zone = "Hearthvale",    x = 1800,  y = -83,  z = -280 },
         { id = "Boss Goblin",    name = "Goblin Warlord",     level = 20, zone = "GoblinWarrens", x = 1300,  y = -84,  z = -850 },
         { id = "Mossback",       name = "Mossback",           level = 18, zone = "Fangwood",      x = 1068,  y = -296, z = 960 },
         { id = "Mutant Bear",    name = "Mutant Bear",        level = 20, zone = "Fangwood",      x = 1520,  z = 1240 },
@@ -683,8 +709,8 @@ local ELD = {
         { id = "Skeleton King",   name = "Skeleton King (WB)", level = 50, zone = "Bonegrave",     x = -1509, y = -165, z = -1878 },
         { id = "Shellbreaker",        name = "Shellbreaker",        level = 50, zone = "Sea" },
         { id = "BeastforgeTitan",     name = "Beastforge Titan",    level = 50, zone = "Hearthvale",    x = 2075,  z = 180 },
-        -- Verified from CombatCurve / DropData / PowerClashData (dynamic spawner, resolved via getBossWorldPos)
-        { id = "Bandit Duelist",      name = "Bandit Duelist",      level = 24, zone = "Mainland" },
+        -- Verified from CombatCurve / DropData / PowerClashData (server-side dynamic spawn, no client WildPoint; patrols Fangwood & caches observed pos)
+        { id = "Bandit Duelist",      name = "Bandit Duelist",      level = 24, zone = "Fangwood" },
         -- Verified from XmasBossData (Xmas Snow Rift / Red Gate)
         { id = "KrampusClaus",        name = "Krampus Claus",       level = 50, zone = "XmasRift" },
         { id = "Coalgrin",            name = "Coalgrin",            level = 50, zone = "XmasRift" },
@@ -969,6 +995,14 @@ local function getAllMobs(maxDist)
         if trialsFolder then
             for _, desc in ipairs(trialsFolder:GetDescendants()) do
                 if desc:IsA("Model") and (desc:GetAttribute("AddonBoss") == true or desc:GetAttribute("NPC") == true) then
+                    pushMob(desc)
+                end
+            end
+        end
+        local xmasBossFolder = Workspace:FindFirstChild("XmasBossK0812b")
+        if xmasBossFolder then
+            for _, desc in ipairs(xmasBossFolder:GetDescendants()) do
+                if desc:IsA("Model") and (desc:FindFirstChildOfClass("Humanoid") or desc:GetAttribute("MobBoss") == true or desc:GetAttribute("NPC") == true) then
                     pushMob(desc)
                 end
             end
@@ -1864,6 +1898,8 @@ ClientCtx.TransitGuardProfiles = transitProfiles
 ClientCtx.resetTransitSpeedCap = function()
     _globalTransitSpeedCap = nil
     _airborneSince = nil
+    table.clear(transitProfiles)
+    table.clear(transitProfileOrder)
 end
 
 local _sprintCtrlCached = nil
@@ -2092,6 +2128,15 @@ local function wantsMossrootGrottoPos(p)
     return isInsideXZ(p, MOSSROOT_GROTTO.min, MOSSROOT_GROTTO.max) and p.Y <= -220 and p.Y >= -340
 end
 
+local function needsDeepCaveTransit(fromPos, toPos)
+    if not fromPos or not toPos then return false end
+    local flatDist = Vector3.new(toPos.X - fromPos.X, 0, toPos.Z - fromPos.Z).Magnitude
+    if flatDist <= 55 then return false end
+    local fromDeep = (fromPos.Y < -90) and not isInMossrootGrottoPos(fromPos)
+    local toDeep   = (toPos.Y < -90)   and not wantsMossrootGrottoPos(toPos)
+    return fromDeep or toDeep
+end
+
 local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
     if typeof(targetCF) ~= "CFrame" then return false end
     if type(ClientCtx.releaseFallExemption) == "function" then
@@ -2157,20 +2202,31 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
     end
 
     -- Deep underground cave safety (e.g. Bonegrave Crypt at Y = -175):
-    -- Never fly a diagonal chord across Y < -92 outside the cave footprint (triggers Void rescue k1112t).
-    -- Rise vertically inside the cave first when leaving, and fly at surface altitude first when entering.
+    -- Never fly a diagonal or horizontal chord across Y < -92 outside the cave footprint (triggers Void rescue k1112t).
+    -- Always rise vertically inside the origin cave before horizontal travel, and descend vertically into a deep cave.
     if not _viaCaveEntry then
         local sp = hrp.Position
         local tp = targetCF.Position
         local flatDist = Vector3.new(tp.X - sp.X, 0, tp.Z - sp.Z).Magnitude
-        if flatDist > 90 then
-            if sp.Y < -90 and not isInMossrootGrottoPos(sp) and tp.Y > -88 then
+        if flatDist > 55 then
+            local fromDeep = (sp.Y < -90) and not isInMossrootGrottoPos(sp)
+            local toDeep   = (tp.Y < -90) and not wantsMossrootGrottoPos(tp)
+            if fromDeep and toDeep then
+                local transitY = -55
+                local okRise = moveToCFrame(CFrame.new(sp.X, transitY, sp.Z), false, stillWanted, true)
+                if not okRise or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                local okOver = moveToCFrame(CFrame.new(tp.X, transitY, tp.Z), false, stillWanted, true)
+                if not okOver or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                return moveToCFrame(targetCF, false, stillWanted, true)
+            elseif fromDeep then
                 local riseY = math.max(tp.Y, -55)
                 local okRise = moveToCFrame(CFrame.new(sp.X, riseY, sp.Z), false, stillWanted, true)
                 if not okRise or not isAliveEpoch() then return false end
                 if stillWanted and not stillWanted() then return false end
                 return moveToCFrame(targetCF, false, stillWanted, true)
-            elseif tp.Y < -90 and not wantsMossrootGrottoPos(tp) and sp.Y > -88 then
+            elseif toDeep then
                 local approachY = math.max(sp.Y, -55)
                 local okOver = moveToCFrame(CFrame.new(tp.X, approachY, tp.Z), false, stillWanted, true)
                 if not okOver or not isAliveEpoch() then return false end
@@ -2278,24 +2334,30 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
             local correction = (curPos - lastCommandedCF.Position).Magnitude
             ClientCtx.MovementStatus.maxExternalDisplacement = math.max(ClientCtx.MovementStatus.maxExternalDisplacement, correction)
             if correction > 10 then
-                ClientCtx.MovementStatus.largeCorrections = ClientCtx.MovementStatus.largeCorrections + 1
-                profile.corrections = profile.corrections + 1
-                local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, 28)
-                local globalFloor = math.min(26, math.clamp(tonumber(S.ui.glideSpeed) or 26, 26, 65))
-                local newCap = math.max(minimum, globalFloor, speed * 0.5)
-                profile.speedCap = newCap
-                _globalTransitSpeedCap = math.min(_globalTransitSpeedCap or math.huge, newCap)
-                speed = math.min(speed, newCap)
-                ClientCtx.MovementStatus.effectiveSpeed = speed
-                ClientCtx.MovementStatus.globalSpeedCap = _globalTransitSpeedCap
-                ClientCtx.MovementStatus.adaptation = "CORRECTION_SPEED_BACKOFF"
+                local cls, action = "UNKNOWN", "CONTINUE"
                 if type(ClientCtx.classifyDisplacement) == "function" then
-                    local cls, action = ClientCtx.classifyDisplacement("GLIDE", curPos, lastCommandedCF.Position, {
+                    cls, action = ClientCtx.classifyDisplacement("GLIDE", curPos, lastCommandedCF.Position, {
                         correction = correction,
                         surfaceTravel = false,
                         hum = hum,
                     })
                     ClientCtx.MovementStatus.lastClassification = cls
+                end
+                if cls == "void-rescue" then
+                    ClientCtx.MovementStatus.reason = "VOID_RESCUE"
+                    break
+                elseif cls ~= "hub-ordered" and cls ~= "normal gameplay" then
+                    ClientCtx.MovementStatus.largeCorrections = ClientCtx.MovementStatus.largeCorrections + 1
+                    profile.corrections = profile.corrections + 1
+                    local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, 28)
+                    local globalFloor = math.min(26, math.clamp(tonumber(S.ui.glideSpeed) or 26, 26, 65))
+                    local newCap = math.max(minimum, globalFloor, speed * 0.5)
+                    profile.speedCap = newCap
+                    _globalTransitSpeedCap = math.min(_globalTransitSpeedCap or math.huge, newCap)
+                    speed = math.min(speed, newCap)
+                    ClientCtx.MovementStatus.effectiveSpeed = speed
+                    ClientCtx.MovementStatus.globalSpeedCap = _globalTransitSpeedCap
+                    ClientCtx.MovementStatus.adaptation = "CORRECTION_SPEED_BACKOFF"
                     if action == "STOP" then
                         ClientCtx.MovementStatus.reason = "REPEATED_CORRECTIONS"
                         break
@@ -2427,6 +2489,54 @@ ClientCtx.spawnLoop      = spawnLoop
 do
     local cmdSeq = 0
     local corrEvents = {}
+    ClientCtx.LastVoidRescueAt = 0
+    ClientCtx.LastVoidRescueMsg = nil
+
+    -- Listen for Eldforge's Void Rescue UI notification so server void-return teleports
+    -- are recognized as normal game rescues rather than anti-cheat server corrections.
+    task.spawn(function()
+        local ev = type(getEvents) == "function" and getEvents() or nil
+        if ev and ev.Client and type(ev.Client.Connect) == "function" then
+            regConn(ev.Client:Connect(function(kind, action, payload)
+                if kind == "UI" and action == "Notification" then
+                    local raw = (type(payload) == "table" and (payload.message or payload.text or payload.msg))
+                        or (type(payload) == "string" and payload) or ""
+                    local low = tostring(raw):lower()
+                    if low ~= "" and (
+                        low:find("void", 1, true)
+                        or low:find("fell", 1, true)
+                        or low:find("safe ground", 1, true)
+                        or low:find("brought back", 1, true)
+                        or low:find("returned to", 1, true)
+                        or low:find("rescued", 1, true)
+                        or low:find("out of bounds", 1, true)
+                        or low:find("under the map", 1, true)
+                    ) then
+                        ClientCtx.LastVoidRescueAt = os.clock()
+                        ClientCtx.LastVoidRescueMsg = tostring(raw)
+                    end
+                end
+            end))
+        end
+    end)
+
+    local HEARTHVALE_SPAWN_POS = Vector3.new(1694, -74, 159)
+    local function isVoidRescueDisplacement(actualPos, expectedPos, dist, now)
+        if dist > 40 and (now - (ClientCtx.LastVoidRescueAt or 0)) <= 3.5 then
+            return true
+        end
+        if dist > 120 and actualPos then
+            local nearHearthSpawn = (actualPos - HEARTHVALE_SPAWN_POS).Magnitude <= 145
+            local inSafeZone = LocalPlayer and tostring(LocalPlayer:GetAttribute("InSafeZone") or "") ~= ""
+            local wasLow = expectedPos and (expectedPos.Y < -88)
+            if (nearHearthSpawn and (wasLow or inSafeZone)) or (inSafeZone and wasLow) then
+                ClientCtx.LastVoidRescueAt = now
+                return true
+            end
+        end
+        return false
+    end
+
     ClientCtx.recordHubCommand = function(kind, fromPos, toPos)
         cmdSeq = cmdSeq + 1
         local now = os.clock()
@@ -2487,6 +2597,8 @@ do
             cls = "hub-ordered"
         elseif ctx.recentDamage == true then
             cls = "normal gameplay"
+        elseif isVoidRescueDisplacement(actualPos, expectedPos, dist, now) then
+            cls = "void-rescue"
         else
             local qState = ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.quarantineState
             if qState == "DEGRADED" or (ClientCtx.MovementCallbackStats and ClientCtx.MovementCallbackStats.ready == false) then
@@ -2509,7 +2621,7 @@ do
                 serverUnverified = (cls == "confirmed server correction") or nil,
             }
         end
-        if cls ~= "hub-ordered" and cls ~= "normal gameplay" and dist > 14 then
+        if cls ~= "hub-ordered" and cls ~= "normal gameplay" and cls ~= "void-rescue" and dist > 14 then
             -- Debounce per-incident: a single rubberband often spans 2-3 frames or both GLIDE and CombatHold.
             local lastEv = corrEvents[#corrEvents]
             if lastEv and (now - lastEv.at) < 1.2 then
@@ -2676,6 +2788,7 @@ ClientCtx.getWeaponCategory   = getWeaponCategory
 ClientCtx.findGroundY    = findGroundY
 ClientCtx.getBossWorldPos = getBossWorldPos
 ClientCtx.isInMossrootGrottoPos = isInMossrootGrottoPos
+ClientCtx.needsDeepCaveTransit = needsDeepCaveTransit
 ClientCtx.cancelMove     = cancelMove
 ClientCtx.setSwimHold    = setSwimHold
 ClientCtx.setPhysicsHold = setPhysicsHold
@@ -3065,6 +3178,147 @@ do (function()
         return okOw and resOw == true
     end
 
+    local function isRiftFarmActive()
+        return (S.xmas and S.xmas.autoRiftMobs == true)
+            and (ClientCtx.XmasState and ClientCtx.XmasState.inRift == true)
+    end
+    local function isAnyFarmActive()
+        return S.farm.enabled == true or isRiftFarmActive()
+    end
+
+    local function getBossEntryByNameOrId(key)
+        if type(key) ~= "string" or key == "" or key == "None" then return nil end
+        local kl = key:lower()
+        for _, b in ipairs(ELD.BOSSES or {}) do
+            if (b.name and b.name:lower() == kl) or (b.id and b.id:lower() == kl) then
+                return b
+            end
+        end
+        return nil
+    end
+
+    local function matchesBossEntry(mob, b)
+        if not mob or not b then return false end
+        return (b.id and matchesMobType(mob, b.id)) or (b.name and matchesMobType(mob, b.name))
+    end
+
+    local function findMatchingBossEntry(mob, list)
+        if not mob then return nil end
+        for _, b in ipairs(list or ELD.BOSSES or {}) do
+            if matchesBossEntry(mob, b) then
+                return b
+            end
+        end
+        return nil
+    end
+
+    local function getConfiguredBossList()
+        local prioEntries = {}
+        local prioRank = {}
+        local added = {}
+        for idx = 1, 4 do
+            local val = S.farm["bossPrio" .. tostring(idx)]
+            local entry = getBossEntryByNameOrId(val)
+            if entry and not added[entry] then
+                added[entry] = true
+                prioRank[entry] = idx
+                table.insert(prioEntries, entry)
+            end
+        end
+        local hasExplicitFilter = false
+        if type(S.farm.bossTargets) == "table" then
+            for _, on in pairs(S.farm.bossTargets) do
+                if on == true then hasExplicitFilter = true; break end
+            end
+        end
+        local ordered = {}
+        for _, b in ipairs(prioEntries) do
+            table.insert(ordered, b)
+        end
+        for _, b in ipairs(ELD.BOSSES or {}) do
+            if not added[b] then
+                local inFilter = (not hasExplicitFilter)
+                    or (S.farm.bossTargets and (S.farm.bossTargets[b.id] == true or S.farm.bossTargets[b.name] == true))
+                if inFilter then
+                    added[b] = true
+                    table.insert(ordered, b)
+                end
+            end
+        end
+        return ordered, prioRank, hasExplicitFilter
+    end
+
+    local function resolveBossCoord(b, inSnowRift)
+        if not b then return nil end
+        local pos = getBossWorldPos and getBossWorldPos(b)
+        if pos and pos.X then
+            local posInRift = (pos.Z or 0) > 15000
+            if inSnowRift then
+                if posInRift then return pos end
+                return nil
+            elseif not posInRift then
+                if not (b.x and b.z) then
+                    CombatState.dynamicBossCoords = CombatState.dynamicBossCoords or {}
+                    CombatState.dynamicBossCoords[b.id] = { X = pos.X, Y = pos.Y, Z = pos.Z }
+                end
+                return pos
+            end
+        end
+        if inSnowRift then return nil end
+        if b.zone == "XmasRift" then return nil end
+        local cached = CombatState.dynamicBossCoords and CombatState.dynamicBossCoords[b.id]
+        if cached and cached.X then
+            return cached
+        end
+        if b.x and b.z then
+            local gy = tonumber(b.y) or ClientCtx.findGroundY(b.x, b.z, 550)
+            return { X = b.x, Y = gy, Z = b.z }
+        end
+        return nil
+    end
+
+    local function getReachableBosses(inSnowRift)
+        local orderedBosses = getConfiguredBossList()
+        local reachable = {}
+        for _, b in ipairs(orderedBosses) do
+            local pos = resolveBossCoord(b, inSnowRift)
+            if pos and pos.X then
+                table.insert(reachable, { boss = b, pos = pos })
+            end
+        end
+        return reachable
+    end
+
+    local function advanceBossRotation(reachable, afterBoss)
+        if type(reachable) ~= "table" or #reachable == 0 then
+            CombatState.bossRotationIdx = 0
+            CombatState.bossRotationTarget = nil
+            return nil
+        end
+        local idx = tonumber(CombatState.bossRotationIdx) or 0
+        if afterBoss then
+            for i, item in ipairs(reachable) do
+                if item.boss == afterBoss then
+                    idx = i
+                    break
+                end
+            end
+        end
+        local nextIdx = (idx % #reachable) + 1
+        CombatState.bossRotationIdx = nextIdx
+        CombatState.bossRotationTarget = reachable[nextIdx].boss
+        return reachable[nextIdx]
+    end
+
+    ClientCtx.resetBossRotation = function()
+        CombatState.bossRotationIdx = 0
+        CombatState.bossRotationTarget = nil
+        CombatState.bossRouteIdx = 0
+        CombatState.bossVisitedAt = {}
+        CombatState.lastActiveBossModel = nil
+        CombatState.lastActiveBossEntry = nil
+    end
+
     -- Target Scorer
     local function pickFarmTarget()
         local hrp = getHRP()
@@ -3083,12 +3337,33 @@ do (function()
             end
         end
 
-        local selectedBosses = nil
-        if mode == "Bosses Only" and type(S.farm.bossTargets) == "table" then
-            for key, enabled in pairs(S.farm.bossTargets) do
-                if enabled == true and type(key) == "string" and key ~= "" then
-                    selectedBosses = selectedBosses or {}
-                    table.insert(selectedBosses, key)
+        local configuredBosses, bossPrioRank, hasExplicitBossFilter = nil, nil, false
+        local bossOrder = tostring(S.farm.bossOrder or "Priority")
+        local rotTargetBoss = nil
+        local inSnowRift = myPos.Z > 15000
+        if mode == "Bosses Only" then
+            configuredBosses, bossPrioRank, hasExplicitBossFilter = getConfiguredBossList()
+            if bossOrder == "Rotation" then
+                rotTargetBoss = CombatState.bossRotationTarget
+                if rotTargetBoss then
+                    local stillConfigured = false
+                    for _, b in ipairs(configuredBosses) do
+                        if b == rotTargetBoss then stillConfigured = true; break end
+                    end
+                    if not stillConfigured then
+                        rotTargetBoss = nil
+                        CombatState.bossRotationTarget = nil
+                    end
+                end
+                if not rotTargetBoss then
+                    local reachable = getReachableBosses(inSnowRift)
+                    if #reachable > 0 then
+                        local idx = tonumber(CombatState.bossRotationIdx) or 0
+                        if idx < 1 or idx > #reachable then idx = 1 end
+                        CombatState.bossRotationIdx = idx
+                        rotTargetBoss = reachable[idx].boss
+                        CombatState.bossRotationTarget = rotTargetBoss
+                    end
                 end
             end
         end
@@ -3103,17 +3378,35 @@ do (function()
         local perchSkip = ClientCtx.CeilingPerchSkipUntil
         local isFestiveFn = ClientCtx.isFestiveXmasMob
         local wantFestivePrio = (mode == "Festive Mobs (Xmas)") or (S.farm.prioritizeXmasMobs == true)
+        local xmasCfg = S.xmas
+        local riftFocus = inSnowRift and xmasCfg and tostring(xmasCfg.riftDropFocus or "All Mobs") or nil
+        if riftFocus == "Nearest (Recommended)" or riftFocus == "All Rift Mobs" then riftFocus = "All Mobs" end
+        local bestRiftBoss, bestRiftBossScore = nil, math.huge
+        local bestFocusMob, bestFocusScore = nil, math.huge
         for _, mob in ipairs(getAllMobs(maxRange)) do
+            local mPosCheck = getModelPos(mob)
             local allowed = true
-            if mode == "Bosses Only" then
+            local matchedBoss = nil
+            local mobTypeLower = tostring(mob:GetAttribute("MobType") or mob.Name):lower()
+            local isKrampus = mobTypeLower:find("krampus", 1, true) ~= nil
+            local isCoalgrin = mobTypeLower:find("coalgrin", 1, true) ~= nil
+            if inSnowRift and mPosCheck and mPosCheck.Z <= 15000 then
+                allowed = false
+            elseif inSnowRift and (riftFocus == "Bosses Only" or riftFocus == "Rift Bosses Only") then
+                allowed = isBossModel(mob) or isKrampus or isCoalgrin
+            elseif mode == "Festive Mobs (Xmas)" then
+                -- Strictly target festive Xmas mobs only (plus bosses when Boss route is enabled for Festive + Bosses)
+                local isFest = (type(isFestiveFn) == "function") and isFestiveFn(mob) or false
+                allowed = isFest or (S.farm.bossRoute == true and isBossModel(mob))
+            elseif mode == "Bosses Only" then
                 allowed = isBossModel(mob)
-                if allowed and selectedBosses then
-                    allowed = false
-                    for _, bossKey in ipairs(selectedBosses) do
-                        if matchesMobType(mob, bossKey) then
-                            allowed = true
-                            break
-                        end
+                if allowed and configuredBosses then
+                    matchedBoss = findMatchingBossEntry(mob, configuredBosses)
+                    if hasExplicitBossFilter and not matchedBoss then
+                        allowed = false
+                    elseif bossOrder == "Rotation" and rotTargetBoss and matchedBoss ~= rotTargetBoss then
+                        -- In strict Rotation mode, stay locked to the current rotation step so traveling isn't hijacked
+                        allowed = false
                     end
                 end
             elseif wantedZone then
@@ -3127,25 +3420,58 @@ do (function()
                 if perched and type(perchSkip) == "table" and (perchSkip[mob] or 0) > nowPick then
                     -- Temporarily skip stubborn ceiling spider that refused to drop
                 else
+                    local mPos = mPosCheck
+                    local dist = mPos and (mPos - myPos).Magnitude or math.huge
+                    local isPriorityRiftBoss = inSnowRift and xmasCfg and (
+                        (xmasCfg.autoKrampus and isKrampus) or (xmasCfg.autoCoalgrin and isCoalgrin)
+                    ) or false
+                    local isRiftPriority = false
+                    -- Prioritize drop-target mobs within local pack range (<= 160 studs) so we never ping-pong across the island
+                    if inSnowRift and riftFocus and dist <= 160 then
+                        local mt = tostring(mob:GetAttribute("MobType") or mob.Name)
+                        if riftFocus == "Cape Drops (Pelt + Wick)" or riftFocus == "Cape Materials (Pelt + Wick)" then
+                            isRiftPriority = (mt == "Rooftop Poacher" or mt == "Chimney Creeper" or mt == "Candle Acolyte" or mt == "Frostlantern Wisp")
+                        elseif riftFocus == "Frostbitten Pelt" or riftFocus == "Frostbitten Pelt (Soot)" then
+                            isRiftPriority = (mt == "Rooftop Poacher" or mt == "Chimney Creeper")
+                        elseif riftFocus == "Ember Wick" or riftFocus == "Ember Wick (Candle/Wisp)" then
+                            isRiftPriority = (mt == "Candle Acolyte" or mt == "Frostlantern Wisp")
+                        end
+                    end
                     local festive = wantFestivePrio and (type(isFestiveFn) == "function") and isFestiveFn(mob) or false
                     local hp, maxHp = getMobHP(mob)
-                    -- Keep a still-eligible grounded target; never stay stuck on a ceiling-perched spider
-                    -- if a grounded matching target is available, and when prioritizing Xmas mobs allow
-                    -- switching to a newly-spawned festive mob if current regular target is still undamaged.
+                    local useBossPriorityScore = (mode == "Bosses Only" and bossOrder == "Priority" and not inSnowRift)
+                    -- Keep a still-eligible grounded target; allow immediate switch to Krampus/Coalgrin or higher-priority boss
                     if mob == CombatState.currentTarget and not perched then
-                        if (not wantFestivePrio) or festive or (maxHp > 0 and hp < maxHp) then
+                        if isPriorityRiftBoss then
+                            return mob
+                        elseif (not useBossPriorityScore or (maxHp > 0 and hp < maxHp))
+                            and (not wantFestivePrio or festive or (maxHp > 0 and hp < maxHp))
+                            and not (inSnowRift and bestRiftBoss ~= nil) then
                             return mob
                         end
                     end
-                    local mPos = getModelPos(mob)
                     if mPos then
-                        local dist = (mPos - myPos).Magnitude
                         local hpBonus = (maxHp > 0) and ((hp / maxHp) * 15) or 0
                         local score = dist + hpBonus
-                        if perched then
+                        if useBossPriorityScore then
+                            local rank = (matchedBoss and bossPrioRank and bossPrioRank[matchedBoss]) or 999
+                            score = (rank * 100000) + score
+                        end
+                        if isPriorityRiftBoss then
+                            local bossScore = isKrampus and (score - 10000) or score
+                            if bossScore < bestRiftBossScore then
+                                bestRiftBossScore = bossScore
+                                bestRiftBoss = mob
+                            end
+                        elseif perched then
                             if score < bestPerchScore then
                                 bestPerchScore = score
                                 bestPerch = mob
+                            end
+                        elseif isRiftPriority then
+                            if score < bestFocusScore then
+                                bestFocusScore = score
+                                bestFocusMob = mob
                             end
                         elseif festive then
                             if score < bestFestiveScore then
@@ -3162,6 +3488,8 @@ do (function()
                 end
             end
         end
+        if bestRiftBoss then return bestRiftBoss end
+        if bestFocusMob then return bestFocusMob end
         return bestFestive or bestMob or bestPerch
     end
 
@@ -3294,9 +3622,9 @@ do (function()
         if mobY ~= nil then
             targetY = math.min(targetY, mobY - BELOW_MIN_HEAD_DEPTH)
         end
-        -- Avoid dipping into OceanController drowning plane (-95) on low beaches while staying underground
-        if surfaceY > -89 and targetY < -93.5 then
-            targetY = math.min(-93.5, hardCeilingY)
+        -- Avoid dipping into Void Rescue (k1112t, Y < -92) & OceanController (-95) on low ground like Hearthvale / Stag King
+        if surfaceY > -90 and targetY < -90.5 then
+            targetY = math.min(-90.5, hardCeilingY)
         end
         -- Inside Mossroot Grotto (Box.Min.Y = -310, Floor = -300): stay safely above -307.5 so
         -- Eldforge Void rescue (k1112t) never triggers while keeping HRP >= 3.8 st below the floor.
@@ -3641,6 +3969,7 @@ do (function()
     local function resetCombatMovement()
         if ClientCtx.resetGroundedMovement then ClientCtx.resetGroundedMovement() end
         if ClientCtx.clearCorrectionHistory then ClientCtx.clearCorrectionHistory() end
+        if ClientCtx.resetTransitSpeedCap then ClientCtx.resetTransitSpeedCap() end
         local movement = CombatState.movement
         movement.blocked = false
         movement.pauseReason = nil
@@ -3792,6 +4121,13 @@ do (function()
         else
             S.farm.enabled = false
             S.farm.fastM1 = false
+            if S.xmas then
+                S.xmas.autoCycle = false
+                S.xmas.autoFarmKeys = false
+                S.xmas.autoEnterRift = false
+                S.xmas.autoRiftMobs = false
+                S.xmas.autoSnowCotton = false
+            end
             if S.quests then
                 S.quests.autoStoryQuest = false
                 S.quests.autoBossBounty = false
@@ -3844,10 +4180,17 @@ do (function()
             })
         end
 
-        if category == "hub-ordered" or category == "normal gameplay" then
+        if category == "hub-ordered" or category == "normal gameplay" or category == "void-rescue" then
+            if category == "void-rescue" then
+                clearCombatHold()
+                if not movement.lastNoticeAt or (now - movement.lastNoticeAt) > 5 then
+                    movement.lastNoticeAt = now
+                    notify("Movement Safety", "Void rescue detected — resuming route from spawn.", 3)
+                end
+            end
             lastWrittenCF, lastWrittenRoot = nil, nil
             lastWriteInfo.at, lastWriteInfo.vel, lastWriteInfo.renderPos, lastWriteInfo.mode = nil, nil, nil, nil
-            movement.lastAction = "IGNORED_" .. category:upper():gsub(" ", "_")
+            movement.lastAction = "IGNORED_" .. category:upper():gsub("[ %-]", "_")
             return false
         end
 
@@ -3927,7 +4270,7 @@ do (function()
         if RunService and RunService.PreSimulation and type(RunService.PreSimulation.Connect) == "function" then
             local cPre = RunService.PreSimulation:Connect(function()
                 if not isAliveEpoch() then return end
-                local active = (S.farm.enabled or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)
+                local active = (isAnyFarmActive() or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)
                     or (S.player and S.player.flyEnabled) or (type(ClientCtx.isMoveActive) == "function" and ClientCtx.isMoveActive()))
                 if not active then return end
                 local hrp, hum = getHRP(), getHum()
@@ -3954,7 +4297,7 @@ do (function()
         if RunService and RunService.PostSimulation and type(RunService.PostSimulation.Connect) == "function" then
             local cPost = RunService.PostSimulation:Connect(function()
                 if not isAliveEpoch() then return end
-                local active = (S.farm.enabled or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)
+                local active = (isAnyFarmActive() or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)
                     or (S.player and S.player.flyEnabled) or (type(ClientCtx.isMoveActive) == "function" and ClientCtx.isMoveActive()))
                 if not active then return end
                 local hrp, hum = getHRP(), getHum()
@@ -4118,7 +4461,7 @@ do (function()
             lastWrittenCF, lastWrittenRoot = nil, nil
             return
         end
-        local wantActive = (S.farm.enabled or S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil) or (S.gather and S.gather.enabled))
+        local wantActive = (isAnyFarmActive() or S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil) or (S.gather and S.gather.enabled))
             and (not CombatState.playerGuardPaused)
             and (not CombatState.acAlertPaused)
             and (not S.player.flyEnabled)
@@ -4447,7 +4790,7 @@ do (function()
                             local tokenOk = (not tokens or tokens.bow == myBowTok) and (CombatState._localBowToken == myLocalBowTok)
                             local pausedOrBlocked = CombatState.movement.blocked or CombatState.playerGuardPaused or CombatState.acAlertPaused
                             local stillWanted = S.farm.fastM1
-                                or ((S.farm.enabled or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)) and CombatState.holdTarget == target)
+                                or ((isAnyFarmActive() or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)) and CombatState.holdTarget == target)
                             if isAliveEpoch() and tokenOk and not pausedOrBlocked and stillWanted and isLocalAlive() then
                                 local freshCF = (target and target.Parent and isMobAlive(target)) and getAimCFForTarget(target, chargeSec, "Bow") or aimCF
                                 CombatState.combatAimPos = freshCF.Position
@@ -4555,7 +4898,7 @@ do (function()
                         local holdTask = task.delay(math.clamp(holdDur, 0.08, 1.5), function()
                             local tokenOk = (not tokens or tokens.holdSkill == myHoldTok) and (CombatState._localHoldSkillToken == myLocalHoldTok)
                             local pausedOrBlocked = (CombatState.movement and CombatState.movement.blocked) or CombatState.playerGuardPaused or CombatState.acAlertPaused
-                            local stillActive = S.farm.enabled or S.farm.fastM1 or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled) or (S.farm.enabled == nil and S.farm.autoSkills == true)
+                            local stillActive = isAnyFarmActive() or S.farm.fastM1 or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled) or (S.farm.enabled == nil and S.farm.autoSkills == true)
                             if isAliveEpoch() and tokenOk and not pausedOrBlocked and stillActive and isLocalAlive() then
                                 pcall(function()
                                     Events.Combat:Fire({ action = skId, content = fireUid, args = { mouseHit = aimCF, move = moveVec, state = "end" } })
@@ -4695,7 +5038,7 @@ do (function()
     local function stepCombatAgainst(target)
         local gatherCombat = S.gather and S.gather.enabled and CombatState.gatherCombatActive
         local bountyCombat = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
-        if not (S.farm.enabled or S.quests.autoStoryQuest or bountyCombat or gatherCombat) or CombatState.playerGuardPaused or CombatState.acAlertPaused
+        if not (isAnyFarmActive() or S.quests.autoStoryQuest or bountyCombat or gatherCombat) or CombatState.playerGuardPaused or CombatState.acAlertPaused
             or (S.player.flyEnabled and not (ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement()))
             or CombatState.movement.blocked or ClientCtx.isMoveActive() then
             clearCombatHold()
@@ -4718,7 +5061,7 @@ do (function()
                 local arrived = ClientCtx.moveToCFrame(destCF, false, function()
                     local gActive = S.gather and S.gather.enabled and CombatState.gatherCombatActive
                     local bActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
-                    if not ((S.farm.enabled or S.quests.autoStoryQuest or bActive or gActive) and not CombatState.playerGuardPaused and not CombatState.acAlertPaused
+                    if not ((isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive) and not CombatState.playerGuardPaused and not CombatState.acAlertPaused
                         and not CombatState.movement.blocked and isMobAlive(target)) then
                         return false
                     end
@@ -4763,8 +5106,10 @@ do (function()
             and (os.clock() - (CombatState._lastCliffTransitAt or 0)) >= 2.0
         local grottoCross = type(ClientCtx.isInMossrootGrottoPos) == "function" and hrp and destCF
             and (ClientCtx.isInMossrootGrottoPos(hrp.Position) ~= ClientCtx.isInMossrootGrottoPos(destCF.Position))
-        if (S.farm.movementGuard or grottoCross) and hrp and destCF
-            and ((destCF.Position - hrp.Position).Magnitude > approachThreshold or needCliffClimb or grottoCross)
+        local deepCaveCross = type(ClientCtx.needsDeepCaveTransit) == "function" and hrp and destCF
+            and ClientCtx.needsDeepCaveTransit(hrp.Position, destCF.Position)
+        if (S.farm.movementGuard or grottoCross or deepCaveCross) and hrp and destCF
+            and ((destCF.Position - hrp.Position).Magnitude > approachThreshold or needCliffClimb or grottoCross or deepCaveCross)
             and type(ClientCtx.getSurfaceTransitLeg) == "function" then
             if not armCombatMovementGuard() then return false end
             if needCliffClimb then CombatState._lastCliffTransitAt = os.clock() end
@@ -4772,7 +5117,7 @@ do (function()
             CombatState.approachActive = true
             local targetPos = getModelPos(target)
             local transitGoal = (needCliffClimb or isHoverFarmMode) and destCF or (targetPos and CFrame.new(targetPos) or destCF)
-            local stopDist = (isRangedPre and not needCliffClimb and not grottoCross) and math.max((tonumber(S.farm.dist) or 16) + 10, 44) or nil
+            local stopDist = (isRangedPre and not needCliffClimb and not grottoCross and not deepCaveCross) and math.max((tonumber(S.farm.dist) or 16) + 10, 44) or nil
             local arrived = transitGoal and ClientCtx.moveToCFrame(transitGoal, false, stopDist and function()
                 if not isAliveEpoch() or not isMobAlive(target) or CombatState.playerGuardPaused or CombatState.acAlertPaused or CombatState.movement.blocked then
                     return false
@@ -4790,7 +5135,7 @@ do (function()
             local gActive = S.gather and S.gather.enabled and CombatState.gatherCombatActive
             local bActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
             if not isAliveEpoch() or not isMobAlive(target) or CombatState.playerGuardPaused or CombatState.acAlertPaused or CombatState.movement.blocked
-                or not (S.farm.enabled or S.quests.autoStoryQuest or bActive or gActive) then return false end
+                or not (isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive) then return false end
             hrp = getHRP()
             destCF = computeFarmTargetCF(target)
             if not hrp or not destCF then return false end
@@ -4861,12 +5206,15 @@ do (function()
 
     -- Main Mob & Boss Farm Loop
     spawnLoop("MobFarm", function()
-        local paused = CombatState.playerGuardPaused or CombatState.acAlertPaused or (CombatState.movement and CombatState.movement.blocked)
-        if not S.farm.enabled or paused then
+        local xmasBusy = ClientCtx.XmasState and ClientCtx.XmasState.busy == true
+        local paused = CombatState.playerGuardPaused or CombatState.acAlertPaused or (CombatState.movement and CombatState.movement.blocked) or xmasBusy
+        local riftFarmOn = (S.xmas and S.xmas.autoRiftMobs == true) and (ClientCtx.XmasState and ClientCtx.XmasState.inRift == true)
+        if (not S.farm.enabled and not riftFarmOn) or paused then
             local bountyActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
             if (not S.quests.autoStoryQuest and not bountyActive) or paused then
                 CombatState.currentTarget = nil
-                CombatState.currentTargetName = CombatState.acAlertPaused and "Paused (ACAlert)"
+                CombatState.currentTargetName = xmasBusy and ("Xmas: " .. tostring(ClientCtx.XmasState.status or "Busy"))
+                    or (CombatState.acAlertPaused and "Paused (ACAlert)")
                     or (CombatState.playerGuardPaused and "Paused")
                     or ((CombatState.movement and CombatState.movement.blocked) and "Paused (Safety)")
                     or "Idle"
@@ -4879,6 +5227,24 @@ do (function()
             clearCombatHold()
             task.wait(0.3)
             return
+        end
+
+        if S.farm.mode == "Bosses Only" and CombatState.lastActiveBossModel and not isMobAlive(CombatState.lastActiveBossModel) then
+            local clearedEntry = CombatState.lastActiveBossEntry
+            CombatState.lastActiveBossModel = nil
+            CombatState.lastActiveBossEntry = nil
+            if clearedEntry then
+                CombatState.bossVisitedAt = CombatState.bossVisitedAt or {}
+                CombatState.bossVisitedAt[clearedEntry.name] = os.clock()
+                if tostring(S.farm.bossOrder or "Priority") == "Rotation" and CombatState.bossRotationTarget == clearedEntry then
+                    local hrpDone = getHRP()
+                    local inRiftDone = hrpDone and hrpDone.Position and hrpDone.Position.Z > 15000 or false
+                    local reachableDone = getReachableBosses(inRiftDone)
+                    if #reachableDone > 1 then
+                        advanceBossRotation(reachableDone, clearedEntry)
+                    end
+                end
+            end
         end
 
         local target = pickFarmTarget()
@@ -4907,120 +5273,207 @@ do (function()
                         task.wait(0.5)
                     end
                 end
-            -- If Boss Route active and boss coords known, cycle through selected (or all when empty)!
-            elseif S.farm.bossRoute then
-                local hasExplicit = false
-                if type(S.farm.bossTargets) == "table" then
-                    for _, on in pairs(S.farm.bossTargets) do
-                        if on == true then hasExplicit = true; break end
+            elseif S.farm.mode == "Bosses Only" or S.farm.bossRoute then
+                local hrpNow = getHRP()
+                local inSnowRift = hrpNow and hrpNow.Position and hrpNow.Position.Z > 15000 or false
+                local reachable = getReachableBosses(inSnowRift)
+                if #reachable == 0 then
+                    CombatState.bossRotationTarget = nil
+                    -- Dynamic bosses without static coordinates (e.g. Bandit Duelist) fall back to zone patrol
+                    local patrolBoss = nil
+                    if not inSnowRift then
+                        for _, b in ipairs(getConfiguredBossList()) do
+                            if b.zone and b.zone ~= "XmasRift" and b.zone ~= "Sea" then
+                                patrolBoss = b
+                                break
+                            end
+                        end
                     end
-                end
-                local routeBosses = {}
-                for _, b in ipairs(ELD.BOSSES or {}) do
-                    if (not hasExplicit)
-                        or S.farm.bossTargets[b.id] == true
-                        or S.farm.bossTargets[b.name] == true then
-                        table.insert(routeBosses, b)
+                    if patrolBoss and type(ClientCtx.patrolMissingMob) == "function" then
+                        CombatState.currentTargetName = "Patrolling -> " .. tostring(patrolBoss.name)
+                        CombatState.approachActive = true
+                        local okP, foundP = pcall(ClientCtx.patrolMissingMob, patrolBoss.id, nil, patrolBoss.zone, false)
+                        CombatState.approachActive = false
+                        if not okP then error(foundP) end
+                        if not foundP then
+                            CombatState.currentTargetName = "No spawn route: " .. tostring(patrolBoss.name)
+                            task.wait(0.5)
+                        end
+                    else
+                        CombatState.currentTargetName = inSnowRift and "Scanning Rift bosses..." or "No reachable boss spawn"
+                        task.wait(0.5)
                     end
-                end
-                if #routeBosses > 0 then
-                    CombatState.bossRouteIdx = ((tonumber(CombatState.bossRouteIdx) or 0) % #routeBosses) + 1
-                    local b = routeBosses[CombatState.bossRouteIdx]
-                    CombatState.currentTargetName = "Traveling -> " .. b.name
-                    local bpos = getBossWorldPos and getBossWorldPos(b)
-                    local bx, by, bz
-                    if bpos then bx, by, bz = bpos.X, bpos.Y, bpos.Z
-                    elseif b.x and b.z then bx, by, bz = b.x, ClientCtx.findGroundY(b.x, b.z, 550), b.z end
-                    if bx and by and bz then
-                        moveToCFrame(CFrame.new(bx, by, bz), false)
-                    end
-                    task.wait(0.5)
                 else
-                    task.wait(0.25)
-                end
-            elseif S.farm.mode == "Bosses Only" then
-                -- No live boss in scan range. A streamed boss that is 500+
-                -- studs outside the streaming radius does not exist client
-                -- side, so travel to its spawn (empty bossTargets = all bosses).
-                local hasExplicit = false
-                if type(S.farm.bossTargets) == "table" then
-                    for _, on in pairs(S.farm.bossTargets) do
-                        if on == true then hasExplicit = true; break end
+                    local bossOrder = (S.farm.mode == "Bosses Only") and tostring(S.farm.bossOrder or "Priority") or "Rotation"
+                    if S.farm.bossRoute and bossOrder == "Nearest" then
+                        bossOrder = "Rotation"
                     end
-                end
-                local selectedBosses = {}
-                for _, b in ipairs(ELD.BOSSES or {}) do
-                    if (not hasExplicit)
-                        or S.farm.bossTargets[b.id] == true
-                        or S.farm.bossTargets[b.name] == true then
-                        table.insert(selectedBosses, b)
-                    end
-                end
-                if #selectedBosses == 0 then
-                    CombatState.currentTargetName = "No boss selected"
-                    task.wait(0.5)
-                else
-                    local hrpNow = getHRP()
                     local now = os.clock()
                     CombatState.bossVisitedAt = CombatState.bossVisitedAt or {}
-                    local function resolveBossCoord(b)
-                        local pos = getBossWorldPos and getBossWorldPos(b)
-                        if pos then return pos end
-                        if b.x and b.z then
-                            local gy = tonumber(b.y) or ClientCtx.findGroundY(b.x, b.z, 550)
-                            return { X = b.x, Y = gy, Z = b.z }
-                        end
-                        return nil
+                    local function distToBossPos(pos)
+                        if not (pos and hrpNow and hrpNow.Position and pos.X) then return math.huge end
+                        local dx = pos.X - hrpNow.Position.X
+                        local dy = (pos.Y or 0) - hrpNow.Position.Y
+                        local dz = pos.Z - hrpNow.Position.Z
+                        return math.sqrt(dx * dx + dy * dy + dz * dz)
                     end
                     local routeBoss, routePos, routeDist = nil, nil, math.huge
-                    for _, b in ipairs(selectedBosses) do
-                        local pos = resolveBossCoord(b)
-                        local dist = math.huge
-                        if pos and hrpNow and hrpNow.Position and pos.X then
-                            local dx = pos.X - (hrpNow.Position.X or 0)
-                            local dy = (pos.Y or 0) - (hrpNow.Position.Y or 0)
-                            local dz = pos.Z - (hrpNow.Position.Z or 0)
-                            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                    if bossOrder == "Rotation" then
+                        local idx = tonumber(CombatState.bossRotationIdx) or 0
+                        local curTarget = CombatState.bossRotationTarget
+                        local matchedIdx = nil
+                        if curTarget then
+                            for i, item in ipairs(reachable) do
+                                if item.boss == curTarget then matchedIdx = i; break end
+                            end
                         end
-                        if pos and dist <= 30 then
-                            CombatState.bossVisitedAt[b.name] = now
+                        if matchedIdx then
+                            local dCur = distToBossPos(reachable[matchedIdx].pos)
+                            if dCur <= 35 and #reachable > 1 then
+                                CombatState.bossVisitedAt[curTarget.name] = now
+                                idx = (matchedIdx % #reachable) + 1
+                            else
+                                idx = matchedIdx
+                            end
+                        else
+                            idx = (idx % #reachable) + 1
                         end
-                        if pos and dist < routeDist then routeDist, routePos, routeBoss = dist, pos, b end
-                    end
-                    -- If already standing on a dead/respawning boss spawn and other bosses are eligible, rotate!
-                    if routeBoss and routeDist <= 30 and #selectedBosses > 1 then
-                        local bestAlt, bestAltPos, bestVisited = nil, nil, math.huge
-                        for _, b in ipairs(selectedBosses) do
-                            if b ~= routeBoss then
-                                local pos = resolveBossCoord(b)
-                                if pos then
-                                    local visitedAt = CombatState.bossVisitedAt[b.name] or -math.huge
-                                    if visitedAt < bestVisited then
-                                        bestVisited = visitedAt
-                                        bestAlt = b
-                                        bestAltPos = pos
-                                    end
+                        CombatState.bossRotationIdx = idx
+                        local chosen = reachable[idx]
+                        routeBoss, routePos = chosen.boss, chosen.pos
+                        routeDist = distToBossPos(routePos)
+                        CombatState.bossRotationTarget = routeBoss
+                    elseif bossOrder == "Priority" then
+                        CombatState.bossRotationTarget = nil
+                        local recheckCooldown = 35
+                        local chosen = nil
+                        for _, item in ipairs(reachable) do
+                            local d = distToBossPos(item.pos)
+                            if d <= 35 then
+                                CombatState.bossVisitedAt[item.boss.name] = now
+                            end
+                        end
+                        for _, item in ipairs(reachable) do
+                            local visitedAt = CombatState.bossVisitedAt[item.boss.name]
+                            if not visitedAt or (now - visitedAt) >= recheckCooldown then
+                                chosen = item
+                                break
+                            end
+                        end
+                        if not chosen then
+                            local oldestAt = math.huge
+                            for _, item in ipairs(reachable) do
+                                local visitedAt = CombatState.bossVisitedAt[item.boss.name] or -math.huge
+                                if visitedAt < oldestAt then
+                                    oldestAt = visitedAt
+                                    chosen = item
                                 end
                             end
                         end
-                        if bestAlt and bestAltPos then
-                            routeBoss, routePos, routeDist = bestAlt, bestAltPos, math.huge
+                        if chosen then
+                            routeBoss, routePos = chosen.boss, chosen.pos
+                            routeDist = distToBossPos(routePos)
+                        end
+                    else
+                        CombatState.bossRotationTarget = nil
+                        for _, item in ipairs(reachable) do
+                            local d = distToBossPos(item.pos)
+                            if d <= 35 then
+                                CombatState.bossVisitedAt[item.boss.name] = now
+                            end
+                            if d < routeDist then
+                                routeDist, routePos, routeBoss = d, item.pos, item.boss
+                            end
+                        end
+                        if routeBoss and routeDist <= 35 and #reachable > 1 then
+                            local bestAlt, bestAltPos, bestVisited = nil, nil, math.huge
+                            for _, item in ipairs(reachable) do
+                                if item.boss ~= routeBoss then
+                                    local visitedAt = CombatState.bossVisitedAt[item.boss.name] or -math.huge
+                                    if visitedAt < bestVisited then
+                                        bestVisited = visitedAt
+                                        bestAlt = item.boss
+                                        bestAltPos = item.pos
+                                    end
+                                end
+                            end
+                            if bestAlt and bestAltPos then
+                                routeBoss, routePos, routeDist = bestAlt, bestAltPos, distToBossPos(bestAltPos)
+                            end
                         end
                     end
-                    if not routeBoss then
+
+                    if not routeBoss or not routePos then
                         CombatState.currentTargetName = "No boss spawn data"
                         task.wait(0.5)
-                    elseif routeDist <= 30 then
+                    elseif routeDist <= 35 and #reachable == 1 then
                         CombatState.currentTargetName = "Waiting respawn -> " .. tostring(routeBoss.name)
                         task.wait(0.5)
                     else
-                        CombatState.currentTargetName = "Traveling -> " .. tostring(routeBoss.name)
+                        local labelPrefix = (bossOrder == "Rotation")
+                            and ("Rotating (%d/%d) -> "):format(CombatState.bossRotationIdx or 1, #reachable)
+                            or "Traveling -> "
+                        CombatState.currentTargetName = labelPrefix .. tostring(routeBoss.name)
                         CombatState.approachActive = true
-                        moveToCFrame(CFrame.new(routePos.X, routePos.Y + 3, routePos.Z), false)
+                        local lastScanAt = 0
+                        moveToCFrame(CFrame.new(routePos.X, routePos.Y + 3, routePos.Z), false, (S.farm.mode == "Festive Mobs (Xmas)") and function()
+                            if not isAliveEpoch() or not isAnyFarmActive() or CombatState.playerGuardPaused or CombatState.acAlertPaused or CombatState.movement.blocked then
+                                return false
+                            end
+                            local nowT = os.clock()
+                            if (nowT - lastScanAt) >= 0.4 then
+                                lastScanAt = nowT
+                                if pickFarmTarget() ~= nil then return false end
+                            end
+                            return true
+                        end or nil)
                         CombatState.approachActive = false
-                        CombatState.bossVisitedAt[routeBoss.name] = os.clock()
+                        -- Allow StreamingEnabled a short window to stream the boss model in before marking empty
+                        local streamWaitEnd = os.clock() + 0.6
+                        local spotted = nil
+                        while os.clock() < streamWaitEnd and isAliveEpoch() and isAnyFarmActive() do
+                            spotted = pickFarmTarget()
+                            if spotted then break end
+                            task.wait(0.15)
+                        end
+                        if not spotted then
+                            CombatState.bossVisitedAt[routeBoss.name] = os.clock()
+                            if bossOrder == "Rotation" and #reachable > 1 then
+                                advanceBossRotation(reachable, routeBoss)
+                            end
+                        end
+                    end
+                end
+            elseif S.farm.mode == "Festive Mobs (Xmas)" then
+                -- No festive Xmas mob currently in scan range: patrol overworld zones instead of hitting regular mobs
+                local zones = ELD.ZONES or {}
+                if #zones > 0 then
+                    CombatState.xmasZonePatrolIdx = ((tonumber(CombatState.xmasZonePatrolIdx) or 0) % #zones) + 1
+                    local z = zones[CombatState.xmasZonePatrolIdx]
+                    if z and z.center then
+                        CombatState.currentTargetName = "Seeking Xmas -> " .. tostring(z.name or "Zone")
+                        CombatState.approachActive = true
+                        local gy = ClientCtx.findGroundY(z.center.X, z.center.Z, (z.center.Y or 80) + 250)
+                        local lastScanAt = 0
+                        moveToCFrame(CFrame.new(z.center.X, gy + 4, z.center.Z), false, function()
+                            if not isAliveEpoch() or not isAnyFarmActive() or S.farm.mode ~= "Festive Mobs (Xmas)"
+                                or CombatState.playerGuardPaused or CombatState.acAlertPaused or CombatState.movement.blocked then
+                                return false
+                            end
+                            local nowT = os.clock()
+                            if (nowT - lastScanAt) >= 0.35 then
+                                lastScanAt = nowT
+                                if pickFarmTarget() ~= nil then return false end
+                            end
+                            return true
+                        end)
+                        CombatState.approachActive = false
+                        task.wait(0.25)
+                    else
                         task.wait(0.3)
                     end
+                else
+                    task.wait(0.35)
                 end
             elseif S.farm.mode == "Guild Hunt / Bounty" then
                 local qm = CombatState.activeBountyMob or CombatState.activeHuntMob
@@ -5069,6 +5522,20 @@ do (function()
             return
         end
 
+        if S.farm.mode == "Bosses Only" then
+            local matchedEntry = findMatchingBossEntry(target)
+            if matchedEntry then
+                CombatState.lastActiveBossModel = target
+                CombatState.lastActiveBossEntry = matchedEntry
+                if not (matchedEntry.x and matchedEntry.z) then
+                    local livePos = getModelPos(target)
+                    if livePos and livePos.Z <= 15000 then
+                        CombatState.dynamicBossCoords = CombatState.dynamicBossCoords or {}
+                        CombatState.dynamicBossCoords[matchedEntry.id] = { X = livePos.X, Y = livePos.Y, Z = livePos.Z }
+                    end
+                end
+            end
+        end
         stepCombatAgainst(target)
         task.wait(S.farm.fastM1 and math.clamp(tonumber(S.farm.fastM1Rate) or 0.14, 0.05, 0.25) or 0.14)
     end)
@@ -5419,7 +5886,7 @@ do (function()
             range = math.clamp(range, 20, 500)
             local folder = Workspace:FindFirstChild("Mobs")
             local bountyActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
-            local farming = S.farm.enabled or S.quests.autoStoryQuest or bountyActive
+            local farming = isAnyFarmActive() or S.quests.autoStoryQuest or bountyActive
             local target
             if farming then target = CombatState.currentTarget else target = IKState.activeTarget end
             local hum = checkInstaKillCandidate(target, folder, origin, range)
@@ -12325,17 +12792,19 @@ do (function()
         raccoon         = "Hearthvale",
         calf            = "Hearthvale",
         ["big gloop"]   = "Hearthvale",
+        deer            = "Hearthvale",
         goblin          = "GoblinWarrens",
         boar            = "Fangwood",
         wolf            = "Fangwood",
         bear            = "Fangwood",
         tiger           = "Fangwood",
         buffalo         = "Fangwood",
-        deer            = "Fangwood",
         mossback        = "Fangwood",
         ["mutant bear"] = "Fangwood",
         greyhowl        = "Fangwood",
         werebear        = "Fangwood",
+        bandit          = "Fangwood",
+        ["bandit duelist"] = "Fangwood",
         scorpion        = "Viperstone",
         centipede       = "Viperstone",
         dragon          = "Viperstone",
@@ -15959,6 +16428,910 @@ do (function()
         moveToCFrame(origCF, false)
         notify("Coin Chests", count > 0 and ("Collected %d ready coin %s."):format(count, count == 1 and "chest" or "chests") or "No ready coin chests to collect.", 3.5)
     end
+end)() end
+
+-- ============================================================================
+-- CHRISTMAS / SNOW RIFT ENGINE (FULL AFK CYCLE: KEYS -> RIFT -> KRAMPUS)
+-- ============================================================================
+do (function()
+    local S             = ClientCtx.S
+    local isAliveEpoch  = ClientCtx.isAliveEpoch
+    local spawnLoop     = ClientCtx.spawnLoop
+    local getHRP        = ClientCtx.getHRP
+    local isLocalAlive  = ClientCtx.isLocalAlive
+    local moveToCFrame  = ClientCtx.moveToCFrame
+    local notify        = ClientCtx.notify
+    local CollectionService = game:GetService("CollectionService")
+    local TeleportService   = game:GetService("TeleportService")
+
+    local XMAS_FAMILIES = {
+        ["Nutcracker Sentry"] = "Toys", ["Drum Major"] = "Toys", ["Tin Grenadier"] = "Toys", ["Jack Boxer"] = "Toys",
+        ["Chimney Creeper"] = "Soot", ["Soot Slinger"] = "Soot", ["Stocking Snatcher"] = "Soot", ["Rooftop Poacher"] = "Soot",
+        ["Snowglobe Hex"] = "Ornaments", ["Bauble Watcher"] = "Ornaments", ["Frostlantern Wisp"] = "Ornaments", ["Tinsel Wyrm"] = "Ornaments",
+        ["Bellwisp"] = "Hymns", ["Candle Acolyte"] = "Hymns", ["Star Seraph"] = "Hymns", ["Hymn Wisps"] = "Hymns",
+    }
+
+    local XS = {
+        inRift           = false,
+        isRed            = false,
+        timeLeftSec      = 0,
+        warmthPct        = 100,
+        coldState        = "warm",
+        familiesText     = "Unknown",
+        krampusGateFound = false,
+        krampusGateDist  = 0,
+        krampusGateInst  = nil,
+        krampusGatePos   = nil,
+        krampusBossAlive = false,
+        coalgrinAlive    = false,
+        keysCount        = 0,
+        candyCount       = 0,
+        cottonCount      = 0,
+        peltCount        = 0,
+        wickCount        = 0,
+        hasWarmCape      = false,
+        wearingWarmCape  = false,
+        status           = "Idle",
+        warmupsDone      = 0,
+        escapesDone      = 0,
+        cottonPicked     = 0,
+        krampusEntered   = 0,
+        capsulesOpened   = 0,
+        busy             = false,
+    }
+    ClientCtx.XmasState = XS
+
+    local function isGuardPaused()
+        local cs = ClientCtx.Combat
+        return cs and (cs.playerGuardPaused or cs.acAlertPaused or (cs.movement and cs.movement.blocked))
+    end
+
+    local function getAddonRemote(name)
+        local addons = ReplicatedStorage:FindFirstChild("EldforgeAddons")
+        local rems = addons and addons:FindFirstChild("Remotes")
+        return rems and rems:FindFirstChild(name) or nil
+    end
+
+    local function isInSnowRift()
+        local hrp = getHRP()
+        if hrp and hrp.Position.Z > 15000 then return true end
+        if Workspace:GetAttribute("XmasRiftK0712zt") == true then return true end
+        if Workspace:FindFirstChild("XmasSnowRiftLiveK0712zw") ~= nil then return true end
+        return false
+    end
+    ClientCtx.isInSnowRift = isInSnowRift
+
+    local function getObjPos(inst)
+        if not inst or not inst.Parent then return nil end
+        if inst:IsA("BasePart") then return inst.Position end
+        if inst:IsA("Attachment") then return inst.WorldPosition end
+        if inst:IsA("Model") then
+            local ok, piv = pcall(function() return inst:GetPivot().Position end)
+            if ok and typeof(piv) == "Vector3" then return piv end
+            local p = inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+            return p and p.Position or nil
+        end
+        return nil
+    end
+
+    local function readXmasInventory()
+        local keys, candy, cotton, pelt, wick = 0, 0, 0, 0, 0
+        local hasCape, capeInstId = false, nil
+        local gd = ReplicatedStorage:FindFirstChild("GameData")
+        local pd = gd and gd:FindFirstChild("PlayerData")
+        local mine = pd and pd:FindFirstChild(tostring(LocalPlayer.UserId))
+        local inv = mine and mine:FindFirstChild("Inventory")
+        if inv then
+            for _, ch in ipairs(inv:GetChildren()) do
+                local uV = ch:FindFirstChild("uid")
+                if uV and uV:IsA("StringValue") then
+                    local u = uV.Value
+                    local qV = ch:FindFirstChild("quantity")
+                    local q = (qV and (qV:IsA("NumberValue") or qV:IsA("IntValue"))) and tonumber(qV.Value) or 1
+                    if u == "xmas_rift_key" then keys = keys + q
+                    elseif u == "xmas_candy" then candy = candy + q
+                    elseif u == "herb_snow_cotton" then cotton = cotton + q
+                    elseif u == "frost_pelt" then pelt = pelt + q
+                    elseif u == "ember_wick" then wick = wick + q
+                    elseif u == "white_fur_cape" or u == "krampus_chained_cloak" then
+                        hasCape = true
+                        local idV = ch:FindFirstChild("instanceID")
+                        capeInstId = idV and idV.Value or ch.Name
+                    end
+                end
+            end
+        end
+        local eqCape = tostring(LocalPlayer:GetAttribute("EqCape") or "")
+        local wearing = (eqCape == "white_fur_cape" or eqCape == "krampus_chained_cloak")
+        XS.keysCount, XS.candyCount = keys, candy
+        XS.cottonCount, XS.peltCount, XS.wickCount = cotton, pelt, wick
+        XS.hasWarmCape, XS.wearingWarmCape = hasCape, wearing
+        return keys, candy, cotton, pelt, wick, hasCape, wearing, capeInstId
+    end
+
+    local function findNearestWarmSource(fromPos)
+        local bestPos, bestD, bestInst = nil, math.huge, nil
+        for _, inst in ipairs(CollectionService:GetTagged("WarmSourceK0712zp")) do
+            if inst:IsDescendantOf(Workspace) and inst:GetAttribute("Lit") ~= false then
+                local pos = getObjPos(inst)
+                if pos and pos.Z > 15000 then
+                    local d = (pos - fromPos).Magnitude
+                    if d < bestD then
+                        bestD, bestPos, bestInst = d, pos, inst
+                    end
+                end
+            end
+        end
+        return bestPos, bestD, bestInst
+    end
+    ClientCtx.findNearestWarmSource = findNearestWarmSource
+
+    local function findKrampusGate()
+        local bestInst, bestPos, bestPP = nil, nil, nil
+        local function checkCandidate(obj)
+            local nl = obj.Name:lower()
+            local pp = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+            local ppObj = pp and tostring(pp.ObjectText or ""):lower() or ""
+            local ppAct = pp and tostring(pp.ActionText or ""):lower() or ""
+            local isMatch = (nl == "snowriftportal" or nl == "bossgate" or nl:find("bossgate", 1, true) or nl:find("krampusgate", 1, true))
+                or (pp and (ppObj:find("krampus", 1, true) or ppAct:find("krampus", 1, true)))
+            if isMatch then
+                local pos = (pp and getObjPos(pp.Parent)) or getObjPos(obj)
+                if pos and pos.Z > 15000 then
+                    bestInst = obj
+                    bestPos = pos
+                    bestPP = pp
+                    return true
+                end
+            end
+            return false
+        end
+        for _, c in ipairs(Workspace:GetChildren()) do
+            if checkCandidate(c) then return bestInst, bestPos, bestPP end
+        end
+        local live = Workspace:FindFirstChild("XmasSnowRiftLiveK0712zw")
+        if live then
+            for _, d in ipairs(live:GetDescendants()) do
+                if checkCandidate(d) then return bestInst, bestPos, bestPP end
+            end
+        end
+        return nil, nil, nil
+    end
+    ClientCtx.findKrampusGate = findKrampusGate
+
+    local function findKrampusRoom()
+        local live = Workspace:FindFirstChild("XmasSnowRiftLiveK0712zw")
+        if not live then return nil end
+        for _, c in ipairs(live:GetChildren()) do
+            if c.Name:sub(1, 11) == "KrampusRoom" then
+                return c
+            end
+        end
+        return nil
+    end
+
+    local function syncMainFarm(wantOn, mode, prioXmas, bossRoute)
+        local lib = ClientCtx.Library
+        local tg = lib and lib.Toggles and lib.Toggles.FarmEnabled
+        local opts = lib and lib.Options
+        if wantOn then
+            if mode and S.farm.mode ~= mode then
+                S.farm.mode = mode
+            end
+            if mode and opts and opts.FarmMode and opts.FarmMode.Value ~= mode then
+                pcall(function() opts.FarmMode:SetValue(mode) end)
+            end
+            local optFlagsChanged = false
+            if prioXmas ~= nil and S.farm.prioritizeXmasMobs ~= prioXmas then
+                S.farm.prioritizeXmasMobs = prioXmas
+                optFlagsChanged = true
+            end
+            if bossRoute ~= nil and S.farm.bossRoute ~= bossRoute then
+                S.farm.bossRoute = bossRoute
+                optFlagsChanged = true
+            end
+            if optFlagsChanged and opts and opts.FarmOptions and type(opts.FarmOptions.SetValue) == "function" then
+                local cur = {}
+                if type(opts.FarmOptions.Value) == "table" then
+                    for k, v in pairs(opts.FarmOptions.Value) do cur[k] = v end
+                end
+                if prioXmas ~= nil then cur["Prioritize Xmas mobs"] = prioXmas or nil end
+                if bossRoute ~= nil then cur["Boss route"] = bossRoute or nil end
+                pcall(function() opts.FarmOptions:SetValue(cur) end)
+            end
+            if (tonumber(S.farm.scanRange) or 900) < 1500 then S.farm.scanRange = 1500 end
+            if not S.farm.enabled then
+                if type(ClientCtx.resetCombatMovement) == "function" then pcall(ClientCtx.resetCombatMovement) end
+                S.farm.enabled = true
+                if tg and tg.Value ~= true then pcall(function() tg:SetValue(true) end) end
+            end
+        else
+            if S.farm.enabled then
+                S.farm.enabled = false
+                if tg and tg.Value ~= false then pcall(function() tg:SetValue(false) end) end
+            end
+            if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+        end
+    end
+
+    local gateEspGui = nil
+    local alertedGateInst = nil
+    local enteredGateInst = nil
+    local gateAttempts = {}
+    local cottonSkipUntil = {}
+    local lastOpenRiftAt = 0
+    local lastDailyTryAt = 0
+    local lastCapsuleAt = 0
+    local lastPatrolAt = 0
+    local patrolIdx = 0
+    local noTargetSince = 0
+    local xmasOwnedFarm = false
+
+    local function clearGateEsp()
+        if gateEspGui then
+            pcall(function() gateEspGui:Destroy() end)
+            gateEspGui = nil
+        end
+    end
+
+    local function updateGateEsp(inst, pos, dist)
+        if not (S.xmas and S.xmas.krampusGateEsp) or not inst or not inst.Parent then
+            clearGateEsp()
+            return
+        end
+        local adornee = inst:IsA("BasePart") and inst or inst:FindFirstChildWhichIsA("BasePart", true)
+        if not adornee then clearGateEsp(); return end
+        if not gateEspGui or not gateEspGui.Parent or gateEspGui.Adornee ~= adornee then
+            clearGateEsp()
+            local bg = Instance.new("BillboardGui")
+            bg.Name = "FluffyKrampusGateESP"
+            bg.AlwaysOnTop = true
+            bg.Size = UDim2.fromOffset(180, 44)
+            bg.StudsOffset = Vector3.new(0, 6, 0)
+            bg.Adornee = adornee
+            local lbl = Instance.new("TextLabel")
+            lbl.Name = "Label"
+            lbl.BackgroundColor3 = Color3.fromRGB(160, 22, 32)
+            lbl.BackgroundTransparency = 0.2
+            lbl.Size = UDim2.fromScale(1, 1)
+            lbl.Font = Enum.Font.GothamBold
+            lbl.TextColor3 = Color3.fromRGB(255, 235, 190)
+            lbl.TextSize = 14
+            lbl.Text = "KRAMPUS GATE"
+            lbl.Parent = bg
+            local corner = Instance.new("UICorner")
+            corner.CornerRadius = UDim.new(0, 6)
+            corner.Parent = lbl
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            bg.Parent = pg or Workspace
+            gateEspGui = bg
+        end
+        local lbl = gateEspGui and gateEspGui:FindFirstChild("Label")
+        if lbl then
+            lbl.Text = ("KRAMPUS GATE (%.0fm)"):format(dist or 0)
+        end
+    end
+
+    function ClientCtx.warmUpNow()
+        if not isInSnowRift() then
+            notify("Christmas", "You need to be inside a Snow Rift to warm up.", 3)
+            return false
+        end
+        local hrp = getHRP()
+        if not hrp then return false end
+        local wp = findNearestWarmSource(hrp.Position)
+        if not wp then
+            notify("Christmas", "No lit fire source found nearby.", 3)
+            return false
+        end
+        XS.busy = true
+        XS.status = "Warming up..."
+        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+        moveToCFrame(CFrame.new(wp.X, wp.Y + 3, wp.Z), false, function() return isAliveEpoch() and not isGuardPaused() end)
+        local wt = os.clock()
+        while isAliveEpoch() and not isGuardPaused() and (tonumber(LocalPlayer:GetAttribute("WarmthK0712zp")) or 1) < 0.94 and (os.clock() - wt) < 8 do
+            task.wait(0.25)
+        end
+        XS.warmupsDone = XS.warmupsDone + 1
+        XS.busy = false
+        XS.status = "Idle"
+        return true
+    end
+
+    function ClientCtx.glideToKrampusGate()
+        local inst, pos, pp = findKrampusGate()
+        if not inst or not pos then
+            notify("Christmas", "No Krampus Gate found right now.", 3)
+            return false
+        end
+        XS.busy = true
+        XS.status = "Heading to Krampus Gate..."
+        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+        local beforePos = getHRP() and getHRP().Position
+        local ok = moveToCFrame(CFrame.new(pos.X, pos.Y + 3, pos.Z), false, function() return isAliveEpoch() and not isGuardPaused() end)
+        task.wait(0.2)
+        if ok and pp and pp.Parent and pp.Enabled then
+            pcall(fireproximityprompt, pp)
+            task.wait(math.min((pp.HoldDuration or 0.5) + 0.3, 2.0))
+            if pp.Parent and pp.Enabled then
+                pcall(fireproximityprompt, pp, 0)
+                task.wait(0.35)
+            end
+        end
+        local entered = false
+        local t0 = os.clock()
+        while (os.clock() - t0) < 3.0 do
+            local hrpNow = getHRP()
+            if beforePos and hrpNow and (hrpNow.Position - beforePos).Magnitude > 120 then
+                entered = true
+                XS.krampusEntered = XS.krampusEntered + 1
+                break
+            end
+            task.wait(0.2)
+        end
+        gateAttempts[inst] = (gateAttempts[inst] or 0) + 1
+        if entered or gateAttempts[inst] >= 3 then
+            enteredGateInst = inst
+        end
+        XS.busy = false
+        XS.status = entered and "In Krampus Room" or "Gate retry..."
+        return entered
+    end
+
+    function ClientCtx.openAndEnterSnowRift()
+        if isInSnowRift() then
+            notify("Christmas", "Already inside a Snow Rift.", 3)
+            return false
+        end
+        local keys = readXmasInventory()
+        if keys < 1 then
+            notify("Christmas", "No Snow Rift Keys in bag. Turn on Farm Rift Keys first.", 3.5)
+            return false
+        end
+        local riftRem = getAddonRemote("XmasRiftK0712zt")
+        if not riftRem or not riftRem:IsA("RemoteEvent") then
+            notify("Christmas", "Rift remote not found.", 3)
+            return false
+        end
+        lastOpenRiftAt = os.clock()
+        XS.busy = true
+        XS.status = "Opening Snow Rift..."
+        syncMainFarm(false)
+        task.wait(0.25)
+        pcall(function() riftRem:FireServer("Open") end)
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local gui = pg and pg:FindFirstChild("XmasRiftK0712zt")
+        local grp = gui and gui:FindFirstChild("Group")
+        local opened = false
+        local t0 = os.clock()
+        while (os.clock() - t0) < 4.5 do
+            if grp and grp.Visible then opened = true; break end
+            task.wait(0.2)
+        end
+        if not opened then
+            XS.busy = false
+            XS.status = "Portal blocked (move to open ground)"
+            notify("Christmas", "Couldn't open portal here. Try open ground.", 3.5)
+            return false
+        end
+        task.wait(0.35)
+        XS.status = "Starting Snow Rift..."
+        pcall(function() riftRem:FireServer("Start") end)
+        task.wait(1.5)
+        XS.busy = false
+        return true
+    end
+
+    function ClientCtx.craftWhiteFurCapeNow()
+        local _, _, cotton, pelt, wick, hasCape, wearing, capeId = readXmasInventory()
+        local Events = type(ClientCtx.getEvents) == "function" and ClientCtx.getEvents() or nil
+        if hasCape then
+            if not wearing and capeId and Events and Events.Server then
+                pcall(function() Events.Server:Fire("InventoryServer", "Equip", capeId) end)
+                notify("Christmas", "Equipped White Fur Cape.", 3)
+            else
+                notify("Christmas", "White Fur Cape is already equipped.", 3)
+            end
+            return true
+        end
+        if cotton < 12 or pelt < 4 or wick < 2 then
+            notify("Christmas", ("Missing mats: Cotton %d/12, Pelt %d/4, Wick %d/2"):format(cotton, pelt, wick), 4)
+            return false
+        end
+        if not Events or not Events.Server then
+            notify("Christmas", "Crafting service unavailable.", 3)
+            return false
+        end
+        XS.busy = true
+        XS.status = "Crafting White Fur Cape..."
+        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+        local anvilPos = nil
+        if isInSnowRift() then
+            local live = Workspace:FindFirstChild("XmasSnowRiftLiveK0712zw")
+            if live then
+                for _, d in ipairs(live:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") and d.Name == "CraftPrompt" then
+                        anvilPos = getObjPos(d.Parent)
+                        break
+                    end
+                end
+            end
+        else
+            local npcs = Workspace:FindFirstChild("Interactive") and Workspace.Interactive:FindFirstChild("NPCs")
+            local sutz = npcs and npcs:FindFirstChild("Sutz the Blacksmith")
+            anvilPos = sutz and getObjPos(sutz) or Vector3.new(1748, -76, 146)
+        end
+        if anvilPos then
+            moveToCFrame(CFrame.new(anvilPos.X, anvilPos.Y + 3, anvilPos.Z), false, function() return isAliveEpoch() and not isGuardPaused() end)
+            task.wait(0.3)
+        end
+        pcall(function() Events.Server:Fire("CraftingServer", "Craft", "white_fur_cape") end)
+        local t0 = os.clock()
+        while (os.clock() - t0) < 3.5 do
+            local _, _, _, _, _, nowHas, _, nowId = readXmasInventory()
+            if nowHas then
+                if nowId then
+                    pcall(function() Events.Server:Fire("InventoryServer", "Equip", nowId) end)
+                end
+                notify("Christmas", "Crafted and equipped White Fur Cape!", 4)
+                XS.busy = false
+                XS.status = "Cape equipped"
+                return true
+            end
+            task.wait(0.25)
+        end
+        XS.busy = false
+        XS.status = "Craft timed out"
+        return false
+    end
+
+    function ClientCtx.claimXmasDailyNow()
+        local rem = getAddonRemote("XmasDailyK0812xq")
+        if not rem or not rem:IsA("RemoteFunction") then
+            notify("Christmas", "Daily reward remote not found.", 3)
+            return false
+        end
+        local ok, res = pcall(function() return rem:InvokeServer("Claim") end)
+        if ok and type(res) == "table" and res.ok then
+            notify("Christmas", ("Claimed Christmas Daily (Day %s)!"):format(tostring(res.claimedDay or "?")), 4)
+            return true
+        end
+        notify("Christmas", "Daily reward already claimed today.", 3)
+        return false
+    end
+
+    function ClientCtx.openXmasCapsulesNow(count)
+        local n = math.clamp(math.floor(tonumber(count) or 1), 1, 10)
+        local rem = getAddonRemote("XmasShopK0712a")
+        if not rem or not rem:IsA("RemoteFunction") then
+            notify("Christmas", "Christmas shop remote not found.", 3)
+            return false
+        end
+        local _, candy = readXmasInventory()
+        if candy < n * 150 then
+            n = math.floor(candy / 150)
+        end
+        if n < 1 then
+            notify("Christmas", ("Not enough Candy (%d, need 150 per capsule)."):format(candy), 3)
+            return false
+        end
+        local ok, res = pcall(function() return rem:InvokeServer("Open", n) end)
+        if ok and res then
+            XS.capsulesOpened = XS.capsulesOpened + n
+            notify("Christmas", ("Opened %d Christmas %s!"):format(n, n == 1 and "Capsule" or "Capsules"), 3.5)
+            return true
+        end
+        return false
+    end
+
+    function ClientCtx.leaveSnowRift()
+        notify("Christmas", "Returning to Overworld...", 3)
+        pcall(function()
+            TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        end)
+    end
+
+    -- Monitor loop: Rift status, inventory, families, Krampus Gate & Bosses
+    spawnLoop("XmasRiftMonitor", function()
+        readXmasInventory()
+        local inRift = isInSnowRift()
+        XS.inRift = inRift
+
+        -- Auto Claim Christmas Daily (works anywhere)
+        if S.xmas and S.xmas.autoClaimDaily and LocalPlayer:GetAttribute("XmasDailyClaimableK0812xq") == true then
+            if (os.clock() - lastDailyTryAt) >= 30 then
+                lastDailyTryAt = os.clock()
+                task.spawn(function()
+                    local rem = getAddonRemote("XmasDailyK0812xq")
+                    if rem and rem:IsA("RemoteFunction") then
+                        local ok, res = pcall(function() return rem:InvokeServer("Claim") end)
+                        if ok and type(res) == "table" and res.ok then
+                            notify("Christmas", ("Auto-claimed Daily Day %s!"):format(tostring(res.claimedDay or "?")), 4)
+                        end
+                    end
+                end)
+            end
+        end
+
+        -- Auto Open Christmas Capsules
+        if S.xmas and S.xmas.autoOpenCapsules and (os.clock() - lastCapsuleAt) >= 2.2 then
+            local keep = math.max(0, tonumber(S.xmas.capsuleKeepCandy) or 0)
+            local spendable = XS.candyCount - keep
+            if spendable >= 150 then
+                lastCapsuleAt = os.clock()
+                local batch = math.min(10, math.floor(spendable / 150))
+                task.spawn(function()
+                    local rem = getAddonRemote("XmasShopK0712a")
+                    if rem and rem:IsA("RemoteFunction") then
+                        local ok, res = pcall(function() return rem:InvokeServer("Open", batch) end)
+                        if ok and res then
+                            XS.capsulesOpened = XS.capsulesOpened + batch
+                        end
+                    end
+                end)
+            end
+        end
+
+        if not inRift then
+            XS.isRed = false
+            XS.timeLeftSec = 0
+            XS.warmthPct = 100
+            XS.coldState = "warm"
+            XS.familiesText = "Overworld"
+            XS.krampusGateFound = false
+            XS.krampusGateDist = 0
+            XS.krampusGateInst = nil
+            XS.krampusGatePos = nil
+            XS.krampusBossAlive = false
+            XS.coalgrinAlive = false
+            clearGateEsp()
+            task.wait(1.5)
+            return
+        end
+
+        XS.isRed = (Workspace:GetAttribute("XmasRiftRedK0812b") == true)
+        local endsAt = tonumber(Workspace:GetAttribute("XmasRiftEndsK0712zt"))
+        local srvNow = Workspace:GetServerTimeNow()
+        XS.timeLeftSec = endsAt and math.max(0, math.floor(endsAt - srvNow)) or 0
+        local w = tonumber(LocalPlayer:GetAttribute("WarmthK0712zp"))
+        XS.warmthPct = w and math.floor(math.clamp(w * 100, 0, 100) + 0.5) or 100
+        XS.coldState = tostring(LocalPlayer:GetAttribute("ColdStateK0712zp") or "warm")
+
+        -- Detect active island mob families & live Rift bosses
+        local famSet, famList = {}, {}
+        local krampusLive, coalgrinLive = false, false
+        local function scanMobModel(m)
+            local mp = getObjPos(m)
+            if not mp or mp.Z <= 15000 then return end
+            local hum = m:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health <= 0 then return end
+            local mt = tostring(m:GetAttribute("MobType") or m.Name)
+            local ml = mt:lower()
+            if ml:find("krampus", 1, true) then krampusLive = true end
+            if ml:find("coalgrin", 1, true) then coalgrinLive = true end
+            local fam = XMAS_FAMILIES[mt]
+            if fam and not famSet[fam] then
+                famSet[fam] = true
+                table.insert(famList, fam)
+            end
+        end
+        local mf = Workspace:FindFirstChild("Mobs")
+        if mf then for _, m in ipairs(mf:GetChildren()) do scanMobModel(m) end end
+        local bf = Workspace:FindFirstChild("XmasBossK0812b")
+        if bf then for _, m in ipairs(bf:GetChildren()) do if m:IsA("Model") then scanMobModel(m) end end end
+
+        XS.krampusBossAlive = krampusLive
+        XS.coalgrinAlive = coalgrinLive
+        table.sort(famList)
+        XS.familiesText = (#famList > 0) and table.concat(famList, " + ") or "Patrolling..."
+
+        -- Detect Krampus Gate (SnowRiftPortal / BossGate)
+        local gInst, gPos = findKrampusGate()
+        local hrp = getHRP()
+        if gInst and gPos then
+            local gDist = hrp and (gPos - hrp.Position).Magnitude or 0
+            XS.krampusGateFound = true
+            XS.krampusGateDist = math.floor(gDist)
+            XS.krampusGateInst = gInst
+            XS.krampusGatePos = gPos
+            updateGateEsp(gInst, gPos, gDist)
+            if S.xmas and S.xmas.krampusAlert and alertedGateInst ~= gInst then
+                alertedGateInst = gInst
+                notify("Krampus Gate", ("Krampus Gate spawned %.0fm away (open for 2 min)."):format(gDist), 8)
+            end
+        else
+            XS.krampusGateFound = false
+            XS.krampusGateDist = 0
+            XS.krampusGateInst = nil
+            XS.krampusGatePos = nil
+            clearGateEsp()
+        end
+
+        task.wait(1.0)
+    end)
+
+    -- Fast Auto-Escape loop for Snow Rift specials:
+    -- 1) Stocking Over Head (PlayerGui.XmasHoodK0812zn) -> instant clear
+    -- 2) Krampus Naughty Sack & Coalgrin Freeze Jail (PlayerGui.XmasBossMashK0812b) -> FireServer("mash") every 0.09s
+    local lastMashAt = 0
+    local activeMashGui = nil
+    spawnLoop("XmasAutoEscape", function()
+        local xmas = S.xmas
+        if not xmas or not xmas.autoEscapeSpecials then
+            task.wait(0.35)
+            return
+        end
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then task.wait(0.35); return end
+
+        local hood = pg:FindFirstChild("XmasHoodK0812zn")
+        if hood and hood:IsA("ScreenGui") and hood.Enabled then
+            pcall(function() hood.Enabled = false end)
+            XS.escapesDone = XS.escapesDone + 1
+        end
+
+        local mashGui = pg:FindFirstChild("XmasBossMashK0812b")
+        if mashGui and mashGui.Parent then
+            local now = os.clock()
+            if (now - lastMashAt) >= 0.09 then
+                lastMashAt = now
+                local bossRem = getAddonRemote("XmasBossK0812b")
+                if bossRem and bossRem:IsA("RemoteEvent") then
+                    pcall(function() bossRem:FireServer("mash") end)
+                end
+            end
+            if activeMashGui ~= mashGui then
+                activeMashGui = mashGui
+                XS.escapesDone = XS.escapesDone + 1
+            end
+            task.wait(0.05)
+            return
+        else
+            activeMashGui = nil
+        end
+
+        task.wait(0.15)
+    end)
+
+    -- Master Autonomous Runner: handles both Overworld (Key Farm + Auto Enter Rift) & Snow Rift (Warmup + Krampus + Cape + Cotton + Patrol Farm)
+    spawnLoop("XmasRiftRunner", function()
+        local xmas = S.xmas
+        if not xmas or not isLocalAlive() or isGuardPaused() then
+            if XS.busy then XS.busy = false end
+            task.wait(0.5)
+            return
+        end
+        if type(ClientCtx.isCharacterDeployed) == "function" and not ClientCtx.isCharacterDeployed() then
+            task.wait(0.5)
+            return
+        end
+
+        local hrp = getHRP()
+        if not hrp then task.wait(0.4); return end
+
+        local wantCycle = (xmas.autoCycle == true)
+
+        -- ====================================================================
+        -- PHASE A: OVERWORLD (Auto Craft Cape -> Auto Enter Rift -> Auto Farm Keys)
+        -- ====================================================================
+        if not XS.inRift then
+            -- 1. Auto Craft White Fur Cape if materials ready
+            if xmas.autoCraftCape and not XS.hasWarmCape and XS.cottonCount >= 12 and XS.peltCount >= 4 and XS.wickCount >= 2 then
+                ClientCtx.craftWhiteFurCapeNow()
+                task.wait(0.5)
+                return
+            end
+
+            -- 2. Auto Open & Enter Snow Rift when keys >= targetKeys
+            local wantEnter = wantCycle or (xmas.autoEnterRift == true)
+            local minKeys = math.clamp(tonumber(xmas.targetKeys) or 1, 1, 10)
+            if wantEnter and XS.keysCount >= minKeys then
+                if (os.clock() - lastOpenRiftAt) >= 18 then
+                    xmasOwnedFarm = false
+                    ClientCtx.openAndEnterSnowRift()
+                    task.wait(1.0)
+                    return
+                else
+                    XS.status = ("Waiting Rift teleport (%ds)..."):format(math.max(0, math.ceil(18 - (os.clock() - lastOpenRiftAt))))
+                    task.wait(0.6)
+                    return
+                end
+            end
+
+            -- 3. Auto Farm Rift Keys in Overworld
+            local wantKeyFarm = wantCycle or (xmas.autoFarmKeys == true)
+            if wantKeyFarm then
+                local method = tostring(xmas.keyFarmMethod or "Festive + Bosses")
+                xmasOwnedFarm = true
+                if method == "World Bosses (30%)" or method == "World Bosses Only (30% Key)" then
+                    syncMainFarm(true, "Bosses Only", true, true)
+                elseif method == "Festive Mobs (5%)" or method == "Festive Mobs Only" then
+                    syncMainFarm(true, "Festive Mobs (Xmas)", true, false)
+                else
+                    syncMainFarm(true, "Festive Mobs (Xmas)", true, true)
+                end
+                local cs = ClientCtx.Combat
+                XS.status = ("Key Farm (%d/%d): %s"):format(XS.keysCount, minKeys, tostring(cs and cs.currentTargetName or "Scanning"))
+                task.wait(0.5)
+                return
+            elseif xmasOwnedFarm then
+                xmasOwnedFarm = false
+                syncMainFarm(false)
+            end
+
+            XS.status = ("Overworld · %d Key(s)"):format(XS.keysCount)
+            task.wait(0.6)
+            return
+        end
+
+        -- ====================================================================
+        -- PHASE B: INSIDE SNOW RIFT
+        -- ====================================================================
+
+        -- Priority 1: Auto Warmup (skipped automatically if wearing White Fur Cape / Krampus Cloak)
+        local thresh = math.clamp(tonumber(xmas.warmupThreshold) or 30, 10, 65)
+        if xmas.autoWarmup and not XS.wearingWarmCape and XS.warmthPct <= thresh then
+            local wp, wd = findNearestWarmSource(hrp.Position)
+            if wp then
+                XS.busy = true
+                XS.status = ("Warming up (%.0fm)"):format(wd or 0)
+                if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                moveToCFrame(CFrame.new(wp.X, wp.Y + 3, wp.Z), false, function()
+                    return isAliveEpoch() and xmas.autoWarmup and not isGuardPaused()
+                end)
+                local wt = os.clock()
+                while isAliveEpoch() and xmas.autoWarmup and not isGuardPaused()
+                    and (tonumber(LocalPlayer:GetAttribute("WarmthK0712zp")) or 1) < 0.92
+                    and (os.clock() - wt) < 8 do
+                    XS.status = ("Refilling warmth (%d%%)"):format(XS.warmthPct)
+                    task.wait(0.25)
+                end
+                XS.warmupsDone = XS.warmupsDone + 1
+                XS.busy = false
+                XS.status = "Warmth full"
+                task.wait(0.2)
+                return
+            end
+        end
+
+        -- Priority 2: Auto Krampus (Enter Gate -> Wake & Fight Krampus Claus!)
+        if xmas.autoKrampus then
+            if XS.krampusGateFound and XS.krampusGateInst and XS.krampusGateInst ~= enteredGateInst then
+                ClientCtx.glideToKrampusGate()
+                task.wait(0.4)
+                return
+            end
+            if XS.krampusBossAlive then
+                xmasOwnedFarm = true
+                syncMainFarm(true, "Nearest Mob")
+                XS.status = "Fighting Krampus Claus!"
+                task.wait(0.4)
+                return
+            end
+            -- If inside KrampusRoom and Krampus hasn't woken yet, move toward room center to wake him
+            local kRoom = findKrampusRoom()
+            if kRoom then
+                local rSpawn = kRoom:FindFirstChild("RoomSpawn", true)
+                local rPos = getObjPos(rSpawn) or getObjPos(kRoom)
+                if rPos and (hrp.Position - rPos).Magnitude < 700 then
+                    local wakePos = rPos + Vector3.new(-3, 5, -360)
+                    if (hrp.Position - wakePos).Magnitude > 140 then
+                        XS.busy = true
+                        XS.status = "Waking Krampus Claus..."
+                        moveToCFrame(CFrame.new(wakePos), false, function() return isAliveEpoch() and xmas.autoKrampus and not isGuardPaused() end)
+                        XS.busy = false
+                        task.wait(0.5)
+                        return
+                    end
+                end
+            end
+        end
+
+        -- Priority 3: Auto Craft White Fur Cape at IslandB Anvil once ready
+        if xmas.autoCraftCape and not XS.hasWarmCape and XS.cottonCount >= 12 and XS.peltCount >= 4 and XS.wickCount >= 2 then
+            ClientCtx.craftWhiteFurCapeNow()
+            task.wait(0.5)
+            return
+        end
+
+        -- Priority 4: Auto Collect Snow Cotton (manual toggle OR auto until 12 for White Fur Cape)
+        local wantCotton = xmas.autoSnowCotton or (xmas.autoCraftCape and not XS.hasWarmCape and XS.cottonCount < 12)
+        if wantCotton then
+            local hf = Workspace:FindFirstChild("HerbNodes")
+            local bestNode, bestPP, bestPos, bestD = nil, nil, nil, math.huge
+            local now = os.clock()
+            if hf then
+                for _, node in ipairs(hf:GetChildren()) do
+                    if node.Name:lower():find("snow_cotton", 1, true) and (cottonSkipUntil[node] or 0) < now then
+                        local pp = node:FindFirstChildWhichIsA("ProximityPrompt", true)
+                        if pp and pp.Enabled then
+                            local p = getObjPos(pp.Parent) or getObjPos(node)
+                            if p and p.Z > 15000 then
+                                local d = (p - hrp.Position).Magnitude
+                                if d < bestD then
+                                    bestD, bestNode, bestPP, bestPos = d, node, pp, p
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if bestNode and bestPos then
+                XS.busy = true
+                XS.status = ("Snow Cotton (%.0fm, %d/12)"):format(bestD, XS.cottonCount)
+                if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                local ok = moveToCFrame(CFrame.new(bestPos.X, bestPos.Y + 2.5, bestPos.Z), false, function()
+                    return isAliveEpoch() and (xmas.autoSnowCotton or xmas.autoCraftCape) and not isGuardPaused()
+                end)
+                if ok and bestPP and bestPP.Parent and bestPP.Enabled then
+                    pcall(fireproximityprompt, bestPP)
+                    task.wait(math.max(0.3, (bestPP.HoldDuration or 0) + 0.25))
+                    if bestPP.Parent and bestPP.Enabled then
+                        pcall(fireproximityprompt, bestPP, 0)
+                        task.wait(0.2)
+                    end
+                    XS.cottonPicked = XS.cottonPicked + 1
+                end
+                cottonSkipUntil[bestNode] = os.clock() + 15
+                XS.busy = false
+                return
+            elseif xmas.autoSnowCotton and not wantCycle and not xmas.autoRiftMobs then
+                XS.busy = false
+                XS.status = "Waiting Snow Cotton respawn"
+                task.wait(0.8)
+                return
+            end
+        end
+
+        -- Priority 5: Auto Farm Rift Mobs + Smart Island Patrol (so we never sit idle at spawn!)
+        local wantRiftFarm = wantCycle or (xmas.autoRiftMobs == true)
+        if wantRiftFarm then
+            xmasOwnedFarm = true
+            syncMainFarm(true, "Nearest Mob")
+            local cs = ClientCtx.Combat
+            local curTarget = cs and cs.currentTarget
+            if curTarget and curTarget.Parent then
+                noTargetSince = 0
+                XS.status = XS.coalgrinAlive and "Fighting Coalgrin!" or ("Farming: " .. tostring(cs.currentTargetName or curTarget.Name))
+            else
+                if noTargetSince == 0 then noTargetSince = os.clock() end
+                if (os.clock() - noTargetSince) >= 3.5 and (os.clock() - lastPatrolAt) >= 6.0 then
+                    -- Build patrol waypoints from WarmSources / island center so we wake & stream all mob packs
+                    local pts = {}
+                    for _, inst in ipairs(CollectionService:GetTagged("WarmSourceK0712zp")) do
+                        if inst:IsDescendantOf(Workspace) then
+                            local p = getObjPos(inst)
+                            if p and p.Z > 15000 then table.insert(pts, p) end
+                        end
+                    end
+                    if #pts > 0 then
+                        patrolIdx = (patrolIdx % #pts) + 1
+                        local wp = pts[patrolIdx]
+                        lastPatrolAt = os.clock()
+                        noTargetSince = 0
+                        XS.busy = true
+                        XS.status = ("Patrolling Rift (%.0fm)..."):format((wp - hrp.Position).Magnitude)
+                        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                        moveToCFrame(CFrame.new(wp.X, wp.Y + 4, wp.Z), false, function()
+                            return isAliveEpoch() and (xmas.autoCycle or xmas.autoRiftMobs) and not isGuardPaused()
+                        end)
+                        XS.busy = false
+                        return
+                    end
+                end
+                XS.status = "Scanning Rift mobs..."
+            end
+        elseif xmasOwnedFarm then
+            xmasOwnedFarm = false
+            syncMainFarm(false)
+            XS.status = "Ready (In Rift)"
+        else
+            XS.status = "Ready (In Rift)"
+        end
+
+        XS.busy = false
+        task.wait(0.4)
+    end)
 end)() end
 
 -- ============================================================================
@@ -19783,12 +21156,13 @@ do
         return option
     end
 
-    local function bindMulti(box, id, text, tbl, key, keysOrder, tooltip)
+    local function bindMulti(box, id, text, tbl, key, keysOrder, tooltip, onChange)
         local entries = {}
         for _, keyName in ipairs(keysOrder) do
             table.insert(entries, { keyName, keyName, false, function(on)
                 if type(tbl[key]) ~= "table" then tbl[key] = {} end
                 tbl[key][keyName] = on or nil
+                if type(onChange) == "function" then onChange(keyName, on) end
             end })
         end
         return bindFlags(box, id, text, tbl[key], entries, tooltip)
@@ -19803,6 +21177,7 @@ do
     -- Flagship IconRail modules; section tabs remain available in both Top and Side layouts.
     local catCombat   = Window:AddTab({ Name = "Combat", Icon = "swords", Description = "Combat controls & telemetry" })
     local catWorld    = Window:AddTab({ Name = "World", Icon = "globe", Description = "Quests, gathering & travel" })
+    local catXmas     = Window:AddTab({ Name = "Christmas", Icon = "snowflake", Description = "Snow Rift, Krampus & Xmas Event" })
     local catPlayer   = Window:AddTab({ Name = "Player", Icon = "user", Description = "Character, safety & visuals" })
     local catSettings = Window:AddTab({ Name = "Settings", Icon = "settings", Description = "Interface, themes & saved profiles" })
 
@@ -19851,7 +21226,31 @@ do
 
         local depBoss = gbLeft:AddDependencyBox()
         depBoss:SetupDependencies({ { ddFarmMode, "Bosses Only" } })
-        bindMulti(depBoss, "FarmBossTargets", "Boss Filter", S.farm, "bossTargets", bossNameList, "Leave empty to target all bosses")
+        bindMulti(depBoss, "FarmBossTargets", "Boss Filter", S.farm, "bossTargets", bossNameList, "Pick which bosses to farm (leave empty for all bosses). Priority 1-4 bosses are always included.", function()
+            if type(ClientCtx.resetBossRotation) == "function" then ClientCtx.resetBossRotation() end
+        end)
+        depBoss:AddDropdown("FarmBossOrder", {
+            Text = "Boss Order", Default = S.farm.bossOrder or "Priority",
+            Values = { "Priority", "Rotation", "Nearest" },
+            Tooltip = "Priority: always chase Priority 1 -> 4 first, then other selected bosses | Rotation: cycle Priority 1 -> 4 -> rest in order after each kill or empty spawn | Nearest: closest selected boss",
+            Callback = function(v)
+                S.farm.bossOrder = v or "Priority"
+                if type(ClientCtx.resetBossRotation) == "function" then ClientCtx.resetBossRotation() end
+            end,
+        })
+        local bossPrioVals = { "None" }
+        for _, bn in ipairs(bossNameList) do table.insert(bossPrioVals, bn) end
+        for idx = 1, 4 do
+            local key = "bossPrio" .. tostring(idx)
+            depBoss:AddDropdown("FarmBossPrio" .. tostring(idx), { Searchable = true, MaxVisibleDropdownItems = 6,
+                Text = "Boss Priority " .. tostring(idx), Default = S.farm[key] or "None", Values = bossPrioVals,
+                Tooltip = "Sets top priority (in Priority mode) or cycle order (in Rotation mode)",
+                Callback = function(v)
+                    S.farm[key] = v or "None"
+                    if type(ClientCtx.resetBossRotation) == "function" then ClientCtx.resetBossRotation() end
+                end,
+            })
+        end
 
         gbLeft:AddDropdown("FarmPosMode", {
             Text = "Position", Default = (S.farm.posMode == "Above") and "Below" or S.farm.posMode,
@@ -20607,6 +22006,7 @@ do
                 S.ui.safeGlide = true
                 S.ui.groundedMovement = false
                 S.ui.glideSpeed = clamped
+                if type(ClientCtx.resetTransitSpeedCap) == "function" then ClientCtx.resetTransitSpeedCap() end
                 if not syncingGlideUi and ddGlidePreset and type(ddGlidePreset.SetValue) == "function" then
                     local want = presetForSpeed(clamped)
                     if ddGlidePreset.Value ~= want then
@@ -20818,6 +22218,202 @@ do
             { "Infinite zoom", "infZoom" },
         })
         gbRight:AddButton({ Text = "FPS Boost", Func = function() ClientCtx.runFPSBoost() end })
+    end
+
+    -- ========================================================================
+    -- 9B. CHRISTMAS -> SNOW RIFT / BOSSES & SHOP
+    -- ========================================================================
+    do
+        local tabLoop   = catXmas:AddSubTab("Snow Rift", "snowflake", "Full AFK loop, key farming & survival")
+        local gbMaster  = tabLoop:AddGroupbox({ Side = "Left",  Name = "AFK Cycle & Keys", IconName = "activity", Description = "Turn on Full Auto AFK to loop keys, rifts, and Krampus" })
+        local gbRift    = tabLoop:AddGroupbox({ Side = "Right", Name = "Inside Rift",      IconName = "shield",   Description = "Rift mob farming, warmth, and escape assists" })
+
+        ui.lblXmasRift     = gbMaster:AddLabel("Overworld | Keys: 0 | Candy: 0", true)
+        ui.lblXmasCape     = gbMaster:AddLabel("Cape: Cotton 0/12, Pelt 0/4, Wick 0/2", true)
+        ui.lblXmasFamilies = gbMaster:AddLabel("Island: Overworld | Gate: None", true)
+        ui.lblXmasStatus   = gbMaster:AddLabel("Status: Idle", true)
+
+        gbMaster:AddToggle("XmasAutoCycle", {
+            Text = "Full Auto AFK", Default = S.xmas.autoCycle,
+            Tooltip = "Runs the whole loop: farms keys in overworld, opens a rift, farms mobs, and enters Krampus Gate. Save your config + enable Auto Load in Settings for overnight AFK.",
+            Callback = function(v)
+                S.xmas.autoCycle = v
+                if v and type(ClientCtx.resetCombatMovement) == "function" then ClientCtx.resetCombatMovement() end
+            end,
+        })
+        gbMaster:AddToggle("XmasAutoFarmKeys", {
+            Text = "Farm Rift Keys", Default = S.xmas.autoFarmKeys,
+            Tooltip = "Farms overworld bosses (30% drop) and festive mobs (5% drop) until you reach Min Keys.",
+            Callback = function(v)
+                S.xmas.autoFarmKeys = v
+                if v and type(ClientCtx.resetCombatMovement) == "function" then ClientCtx.resetCombatMovement() end
+            end,
+        })
+        gbMaster:AddDropdown("XmasKeyMethod", {
+            Text = "Key Source", Default = S.xmas.keyFarmMethod,
+            Values = { "Festive + Bosses", "World Bosses (30%)", "Festive Mobs (5%)" },
+            Tooltip = "Pick what to farm for Snow Rift Keys in the overworld.",
+            Callback = function(v) S.xmas.keyFarmMethod = v end,
+        })
+        gbMaster:AddToggle("XmasAutoEnterRift", {
+            Text = "Auto Enter Rift", Default = S.xmas.autoEnterRift,
+            Tooltip = "Opens and starts a Snow Rift portal automatically once you hold enough keys.",
+            Callback = function(v) S.xmas.autoEnterRift = v end,
+        })
+        gbMaster:AddSlider("XmasTargetKeys", {
+            Text = "Min Keys", Default = S.xmas.targetKeys, Min = 1, Max = 10, Rounding = 0, Suffix = " key",
+            Tooltip = "How many keys to hold before opening a rift.",
+            Callback = function(v) S.xmas.targetKeys = v end,
+        })
+        gbMaster:AddButton({
+            Text = "Enter Rift Now",
+            Func = function()
+                if type(ClientCtx.openAndEnterSnowRift) == "function" then
+                    task.spawn(ClientCtx.openAndEnterSnowRift)
+                end
+            end,
+        })
+        gbMaster:AddButton({
+            Text = "Leave Rift",
+            Func = function()
+                if type(ClientCtx.leaveSnowRift) == "function" then
+                    ClientCtx.leaveSnowRift()
+                end
+            end,
+        })
+
+        gbRift:AddToggle("XmasRiftMobs", {
+            Text = "Farm Rift Mobs", Default = S.xmas.autoRiftMobs,
+            Tooltip = "Uses your Combat Auto Farm settings (Below/Behind, skills, parry) inside the rift and patrols when no mobs are near.",
+            Callback = function(v)
+                S.xmas.autoRiftMobs = v
+                if not v and not S.xmas.autoCycle and S.farm.enabled and ClientCtx.XmasState and ClientCtx.XmasState.inRift then
+                    S.farm.enabled = false
+                    if Library.Toggles.FarmEnabled and Library.Toggles.FarmEnabled.Value ~= false then
+                        pcall(function() Library.Toggles.FarmEnabled:SetValue(false) end)
+                    end
+                end
+            end,
+        })
+        gbRift:AddDropdown("XmasRiftFocus", {
+            Text = "Target Priority", Default = S.xmas.riftDropFocus,
+            Values = { "All Mobs", "Cape Drops (Pelt + Wick)", "Frostbitten Pelt", "Ember Wick", "Bosses Only" },
+            Tooltip = "Prioritizes drop mobs in the current pack without running back and forth across the island.",
+            Callback = function(v) S.xmas.riftDropFocus = v end,
+        })
+
+        local tgWarmup = gbRift:AddToggle("XmasAutoWarmup", {
+            Text = "Auto Warmup", Default = S.xmas.autoWarmup,
+            Tooltip = "Steps to the nearest fire for ~6s when warmth gets low. Skipped if you wear White Fur Cape.",
+            Callback = function(v) S.xmas.autoWarmup = v end,
+        })
+        local depWarmup = gbRift:AddDependencyBox()
+        depWarmup:SetupDependencies({ { tgWarmup, true } })
+        depWarmup:AddSlider("XmasWarmupPct", {
+            Text = "Warmup At", Default = S.xmas.warmupThreshold, Min = 10, Max = 65, Rounding = 0, Suffix = "%",
+            Tooltip = "Warmth level that triggers a quick stop at the nearest fire.",
+            Callback = function(v) S.xmas.warmupThreshold = v end,
+        })
+
+        gbRift:AddToggle("XmasAutoEscape", {
+            Text = "Auto Escape", Default = S.xmas.autoEscapeSpecials,
+            Tooltip = "Clears Stocking Over Head instantly and mashes out of Krampus Sack (stuns him 2.5s) and Coalgrin Freeze.",
+            Callback = function(v) S.xmas.autoEscapeSpecials = v end,
+        })
+        gbRift:AddToggle("XmasSnowCotton", {
+            Text = "Collect Snow Cotton", Default = S.xmas.autoSnowCotton,
+            Tooltip = "Picks Snow Cotton herbs around the island.",
+            Callback = function(v) S.xmas.autoSnowCotton = v end,
+        })
+        gbRift:AddToggle("XmasAutoCape", {
+            Text = "Auto White Fur Cape", Default = S.xmas.autoCraftCape,
+            Tooltip = "Picks up to 12 Cotton, then crafts and equips White Fur Cape once you have 4 Pelt and 2 Wick.",
+            Callback = function(v) S.xmas.autoCraftCape = v end,
+        })
+        gbRift:AddButton({
+            Text = "Warm Up",
+            Func = function()
+                if type(ClientCtx.warmUpNow) == "function" then
+                    task.spawn(ClientCtx.warmUpNow)
+                end
+            end,
+        })
+        gbRift:AddButton({
+            Text = "Craft Cape",
+            Func = function()
+                if type(ClientCtx.craftWhiteFurCapeNow) == "function" then
+                    task.spawn(ClientCtx.craftWhiteFurCapeNow)
+                end
+            end,
+        })
+
+        local tabBoss   = catXmas:AddSubTab("Bosses & Shop", "skull", "Krampus, Coalgrin, daily rewards & capsules")
+        local gbKrampus = tabBoss:AddGroupbox({ Side = "Left",  Name = "Rift Bosses",      IconName = "skull", Description = "Krampus Gate tracking and boss fights" })
+        local gbMarket  = tabBoss:AddGroupbox({ Side = "Right", Name = "Daily & Capsules", IconName = "gift",  Description = "Auto claim daily rewards and roll capsules" })
+
+        gbKrampus:AddToggle("XmasAutoKrampus", {
+            Text = "Auto Krampus", Default = S.xmas.autoKrampus,
+            Tooltip = "Enters Krampus Gate when it spawns, wakes Krampus, and fights him automatically.",
+            Callback = function(v) S.xmas.autoKrampus = v end,
+        })
+        gbKrampus:AddToggle("XmasAutoCoalgrin", {
+            Text = "Auto Coalgrin", Default = S.xmas.autoCoalgrin,
+            Tooltip = "Focuses Coalgrin first whenever he spawns in Red Rifts or missions.",
+            Callback = function(v) S.xmas.autoCoalgrin = v end,
+        })
+        gbKrampus:AddToggle("XmasKrampusAlert", {
+            Text = "Gate Alert", Default = S.xmas.krampusAlert,
+            Tooltip = "Notifies you as soon as Krampus Gate spawns (open for 2 min).",
+            Callback = function(v) S.xmas.krampusAlert = v end,
+        })
+        gbKrampus:AddToggle("XmasKrampusEsp", {
+            Text = "Gate ESP", Default = S.xmas.krampusGateEsp,
+            Tooltip = "Shows a marker and distance on Krampus Gate.",
+            Callback = function(v) S.xmas.krampusGateEsp = v end,
+        })
+        gbKrampus:AddButton({
+            Text = "Go to Krampus Gate",
+            Func = function()
+                if type(ClientCtx.glideToKrampusGate) == "function" then
+                    task.spawn(ClientCtx.glideToKrampusGate)
+                end
+            end,
+        })
+        gbKrampus:AddLabel("Tip: Turn on Auto Load + Auto Re-Execute in Settings to keep Full Auto AFK running across teleports.", true)
+
+        gbMarket:AddToggle("XmasAutoDaily", {
+            Text = "Auto Claim Daily", Default = S.xmas.autoClaimDaily,
+            Tooltip = "Claims your daily Christmas reward automatically.",
+            Callback = function(v) S.xmas.autoClaimDaily = v end,
+        })
+        local tgCap = gbMarket:AddToggle("XmasAutoCapsules", {
+            Text = "Auto Roll Capsules", Default = S.xmas.autoOpenCapsules,
+            Tooltip = "Rolls Christmas Capsules (150 Candy each) while keeping your reserve.",
+            Callback = function(v) S.xmas.autoOpenCapsules = v end,
+        })
+        local depCap = gbMarket:AddDependencyBox()
+        depCap:SetupDependencies({ { tgCap, true } })
+        depCap:AddSlider("XmasKeepCandy", {
+            Text = "Keep Candy", Default = S.xmas.capsuleKeepCandy, Min = 0, Max = 10000, Rounding = 0, Suffix = " candy",
+            Tooltip = "Stops rolling capsules when Candy drops to this amount.",
+            Callback = function(v) S.xmas.capsuleKeepCandy = v end,
+        })
+        gbMarket:AddButton({
+            Text = "Claim Daily",
+            Func = function()
+                if type(ClientCtx.claimXmasDailyNow) == "function" then
+                    task.spawn(ClientCtx.claimXmasDailyNow)
+                end
+            end,
+        })
+        gbMarket:AddButton({
+            Text = "Roll 10 Capsules (1,500 Candy)",
+            Func = function()
+                if type(ClientCtx.openXmasCapsulesNow) == "function" then
+                    task.spawn(ClientCtx.openXmasCapsulesNow, 10)
+                end
+            end,
+        })
     end
 
     -- ========================================================================
@@ -21049,7 +22645,7 @@ do
 
         pcall(function()
             local active = false
-            for _, id in ipairs({ "FarmEnabled", "FastM1", "AutoInstaKill", "ParryEnabled", "ParryVisualizer", "ParryRecording", "SilentAimEnabled", "LockEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "MineEnabled", "ChopEnabled", "HarvestEnabled", "AutoFish", "FlyEnabled", "WsEnabled", "JhEnabled", "Noclip", "AutoHealItem", "AutoStats", "AutoRespawn", "TpDeath", "EspEnabled", "RadarHud", "BossNotifier", "FovEnabled" }) do
+            for _, id in ipairs({ "FarmEnabled", "FastM1", "AutoInstaKill", "ParryEnabled", "ParryVisualizer", "ParryRecording", "SilentAimEnabled", "LockEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "MineEnabled", "ChopEnabled", "HarvestEnabled", "AutoFish", "XmasAutoCycle", "XmasAutoFarmKeys", "XmasAutoEnterRift", "XmasAutoWarmup", "XmasRiftMobs", "XmasSnowCotton", "XmasAutoCape", "XmasAutoCapsules", "FlyEnabled", "WsEnabled", "JhEnabled", "Noclip", "AutoHealItem", "AutoStats", "AutoRespawn", "TpDeath", "EspEnabled", "RadarHud", "BossNotifier", "FovEnabled" }) do
                 local toggle = Library.Toggles[id]
                 if toggle and toggle.Value then active = true; break end
             end
@@ -21125,6 +22721,31 @@ do
             local fs = ClientCtx.FishState
             if fs then
                 ui.lblFishStats:SetText(("Fish: %s | Catches: %d | Last: %s"):format(fs.status, fs.catches, fs.lastFishName))
+            end
+
+            local xs = ClientCtx.XmasState
+            if xs and ui.lblXmasRift then
+                if xs.inRift then
+                    local mins = math.floor((xs.timeLeftSec or 0) / 60)
+                    local secs = (xs.timeLeftSec or 0) % 60
+                    local modeTag = xs.isRed and "Red Rift" or "Snow Rift"
+                    ui.lblXmasRift:SetText(("%s (%02d:%02d) | Warmth %d%% | Candy: %d"):format(modeTag, mins, secs, xs.warmthPct or 100, xs.candyCount or 0))
+                else
+                    ui.lblXmasRift:SetText(("Overworld | Keys: %d | Candy: %d"):format(xs.keysCount or 0, xs.candyCount or 0))
+                end
+                if ui.lblXmasCape then
+                    if xs.wearingWarmCape then
+                        ui.lblXmasCape:SetText("White Fur Cape: Equipped")
+                    elseif xs.hasWarmCape then
+                        ui.lblXmasCape:SetText("White Fur Cape: In Bag (Click Craft Cape to equip)")
+                    else
+                        ui.lblXmasCape:SetText(("Cape: Cotton %d/12, Pelt %d/4, Wick %d/2"):format(xs.cottonCount or 0, xs.peltCount or 0, xs.wickCount or 0))
+                    end
+                end
+                local gateTxt = xs.krampusBossAlive and "Krampus Active"
+                    or (xs.krampusGateFound and ("Open (" .. tostring(xs.krampusGateDist) .. "m)") or "None")
+                ui.lblXmasFamilies:SetText(("Island: %s | Gate: %s"):format(tostring(xs.familiesText or "-"), gateTxt))
+                ui.lblXmasStatus:SetText("Status: " .. tostring(xs.status or "Idle"))
             end
 
             local acctPrefix = S.ui.hideName and "Hidden" or tostring(LocalPlayer.DisplayName or LocalPlayer.Name or "Player")
