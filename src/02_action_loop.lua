@@ -1498,7 +1498,7 @@ do (function()
         if RunService and RunService.PreSimulation and type(RunService.PreSimulation.Connect) == "function" then
             local cPre = RunService.PreSimulation:Connect(function()
                 if not isAliveEpoch() then return end
-                local active = (isAnyFarmActive() or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)
+                local active = (isAnyFarmActive() or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil) or (S.gather and S.gather.enabled)
                     or (S.player and S.player.flyEnabled) or (type(ClientCtx.isMoveActive) == "function" and ClientCtx.isMoveActive()))
                 if not active then return end
                 local hrp, hum = getHRP(), getHum()
@@ -1525,7 +1525,7 @@ do (function()
         if RunService and RunService.PostSimulation and type(RunService.PostSimulation.Connect) == "function" then
             local cPost = RunService.PostSimulation:Connect(function()
                 if not isAliveEpoch() then return end
-                local active = (isAnyFarmActive() or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)
+                local active = (isAnyFarmActive() or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil) or (S.gather and S.gather.enabled)
                     or (S.player and S.player.flyEnabled) or (type(ClientCtx.isMoveActive) == "function" and ClientCtx.isMoveActive()))
                 if not active then return end
                 local hrp, hum = getHRP(), getHum()
@@ -1689,7 +1689,7 @@ do (function()
             lastWrittenCF, lastWrittenRoot = nil, nil
             return
         end
-        local wantActive = (isAnyFarmActive() or S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil) or (S.gather and S.gather.enabled))
+        local wantActive = (isAnyFarmActive() or S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil) or (S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil) or (S.gather and S.gather.enabled))
             and (not CombatState.playerGuardPaused)
             and (not CombatState.acAlertPaused)
             and (not S.player.flyEnabled)
@@ -2018,7 +2018,7 @@ do (function()
                             local tokenOk = (not tokens or tokens.bow == myBowTok) and (CombatState._localBowToken == myLocalBowTok)
                             local pausedOrBlocked = CombatState.movement.blocked or CombatState.playerGuardPaused or CombatState.acAlertPaused
                             local stillWanted = S.farm.fastM1
-                                or ((isAnyFarmActive() or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled)) and CombatState.holdTarget == target)
+                                or ((isAnyFarmActive() or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil) or (S.gather and S.gather.enabled)) and CombatState.holdTarget == target)
                             if isAliveEpoch() and tokenOk and not pausedOrBlocked and stillWanted and isLocalAlive() then
                                 local freshCF = (target and target.Parent and isMobAlive(target)) and getAimCFForTarget(target, chargeSec, "Bow") or aimCF
                                 CombatState.combatAimPos = freshCF.Position
@@ -2126,7 +2126,7 @@ do (function()
                         local holdTask = task.delay(math.clamp(holdDur, 0.08, 1.5), function()
                             local tokenOk = (not tokens or tokens.holdSkill == myHoldTok) and (CombatState._localHoldSkillToken == myLocalHoldTok)
                             local pausedOrBlocked = (CombatState.movement and CombatState.movement.blocked) or CombatState.playerGuardPaused or CombatState.acAlertPaused
-                            local stillActive = isAnyFarmActive() or S.farm.fastM1 or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.gather and S.gather.enabled) or (S.farm.enabled == nil and S.farm.autoSkills == true)
+                            local stillActive = isAnyFarmActive() or S.farm.fastM1 or (S.quests and (S.quests.autoStoryQuest or (S.quests.autoBossBounty and CombatState.activeBountyMob))) or (S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil) or (S.gather and S.gather.enabled) or (S.farm.enabled == nil and S.farm.autoSkills == true)
                             if isAliveEpoch() and tokenOk and not pausedOrBlocked and stillActive and isLocalAlive() then
                                 pcall(function()
                                     Events.Combat:Fire({ action = skId, content = fireUid, args = { mouseHit = aimCF, move = moveVec, state = "end" } })
@@ -2442,7 +2442,8 @@ do (function()
         local riftFarmOn = (S.xmas and S.xmas.autoRiftMobs == true) and (ClientCtx.XmasState and ClientCtx.XmasState.inRift == true)
         if (not S.farm.enabled and not riftFarmOn) or paused then
             local bountyActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
-            if (not S.quests.autoStoryQuest and not bountyActive) or paused then
+            local kaitunActive = S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil
+            if (not S.quests.autoStoryQuest and not bountyActive and not kaitunActive) or paused then
                 CombatState.currentTarget = nil
                 CombatState.currentTargetName = xmasBusy and ("Xmas: " .. tostring(ClientCtx.XmasState.status or "Busy"))
                     or (CombatState.acAlertPaused and "Paused (ACAlert)")
@@ -3145,7 +3146,8 @@ do (function()
             range = math.clamp(range, 20, 500)
             local folder = Workspace:FindFirstChild("Mobs")
             local bountyActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
-            local farming = isAnyFarmActive() or S.quests.autoStoryQuest or bountyActive
+            local kaitunActive = S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil
+            local farming = isAnyFarmActive() or S.quests.autoStoryQuest or bountyActive or kaitunActive
             local target
             if farming then target = CombatState.currentTarget else target = IKState.activeTarget end
             local hum = checkInstaKillCandidate(target, folder, origin, range)

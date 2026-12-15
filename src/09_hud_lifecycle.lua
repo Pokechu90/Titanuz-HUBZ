@@ -844,7 +844,7 @@ end
     local joinWebhookSent = false
     spawnLoop("AutoSlotWatcher", function()
         local kaitunOn = (S.kaitun and S.kaitun.enabled == true)
-        if kaitunOn and not ClientCtx.isCharacterDeployed() then
+        if kaitunOn then
             local acted = ClientCtx.tryAutoFinishFreshOnboarding()
             if acted then
                 task.wait(0.8)

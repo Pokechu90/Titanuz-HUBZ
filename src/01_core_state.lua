@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.3",
+    Version       = "2.4",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.3",
+    version = "2.4",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -2285,15 +2285,24 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
             and not isInMossrootGrottoPos(sp) and not wantsMossrootGrottoPos(tp)
         if flatDist > 22 and notDeepOrGrotto then
             local depth = math.clamp(tonumber(S.gather.stealthDepth) or 14, 8, 28)
-            local transitY = math.clamp(math.min(sp.Y, tp.Y) - depth, -86, sp.Y - 4)
-            if transitY < (sp.Y - 3) and transitY < (tp.Y - 3) then
-                local okDown = moveToCFrame(CFrame.new(sp.X, transitY, sp.Z), false, stillWanted, true)
-                if not okDown or not isAliveEpoch() then return false end
-                if stillWanted and not stillWanted() then return false end
-                local okAcross = moveToCFrame(CFrame.new(tp.X, transitY, tp.Z), false, stillWanted, true)
+            if sp.Y <= (tp.Y - 8) then
+                -- Already underground (e.g. waking from stealth respawn wait): glide horizontally without digging deeper
+                local cruiseY = math.clamp(sp.Y, -86, tp.Y - 6)
+                local okAcross = moveToCFrame(CFrame.new(tp.X, cruiseY, tp.Z), false, stillWanted, true)
                 if not okAcross or not isAliveEpoch() then return false end
                 if stillWanted and not stillWanted() then return false end
                 return moveToCFrame(targetCF, false, stillWanted, true)
+            else
+                local transitY = math.clamp(math.min(sp.Y, tp.Y) - depth, -86, sp.Y - 4)
+                if transitY < (sp.Y - 3) and transitY < (tp.Y - 3) then
+                    local okDown = moveToCFrame(CFrame.new(sp.X, transitY, sp.Z), false, stillWanted, true)
+                    if not okDown or not isAliveEpoch() then return false end
+                    if stillWanted and not stillWanted() then return false end
+                    local okAcross = moveToCFrame(CFrame.new(tp.X, transitY, tp.Z), false, stillWanted, true)
+                    if not okAcross or not isAliveEpoch() then return false end
+                    if stillWanted and not stillWanted() then return false end
+                    return moveToCFrame(targetCF, false, stillWanted, true)
+                end
             end
         end
     end

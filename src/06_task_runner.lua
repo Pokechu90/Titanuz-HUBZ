@@ -1843,7 +1843,8 @@ do (function()
                     return
                 end
             end
-            if not S.farm.enabled and type(ClientCtx.clearCombatHold) == "function" then
+            local kaitunHunting = (S.kaitun and S.kaitun.enabled and ClientCtx.Combat and ClientCtx.Combat.activeHuntMob ~= nil)
+            if not S.farm.enabled and not kaitunHunting and type(ClientCtx.clearCombatHold) == "function" then
                 ClientCtx.clearCombatHold()
             end
             task.wait(0.4)
@@ -4707,17 +4708,23 @@ do (function()
     local kaitunLastGuildPollAt = 0
     local kaitunItemDbCache = nil
 
-    local function getKaitunItemDb()
-        if kaitunItemDbCache ~= nil then return kaitunItemDbCache end
-        local ok, db = pcall(function()
-            local mods = ReplicatedStorage:FindFirstChild("Modules")
-            local sharedM = mods and mods:FindFirstChild("Shared")
-            local dataM = sharedM and sharedM:FindFirstChild("Data")
-            local itemM = dataM and (dataM:FindFirstChild("ItemDatabase") or dataM:FindFirstChild("Items"))
-            return itemM and require(itemM) or nil
-        end)
-        kaitunItemDbCache = (ok and type(db) == "table") and db or false
-        return kaitunItemDbCache
+    local function getKaitunItemInfo(uid)
+        if kaitunItemDbCache == nil then
+            local ok, gd = pcall(function()
+                local mods = ReplicatedStorage:FindFirstChild("Modules")
+                local sharedM = mods and mods:FindFirstChild("Shared")
+                local gdMod = sharedM and sharedM:FindFirstChild("GameData")
+                return gdMod and require(gdMod) or nil
+            end)
+            kaitunItemDbCache = (ok and type(gd) == "table") and gd or false
+        end
+        local gd = kaitunItemDbCache
+        if type(gd) ~= "table" then return nil end
+        if type(gd.func) == "table" and type(gd.func.get) == "function" then
+            local ok, info = pcall(gd.func.get, uid)
+            if ok and type(info) == "table" then return info end
+        end
+        return nil
     end
 
     local function autoEquipBestDroppedGear(myLv)
@@ -4726,7 +4733,6 @@ do (function()
         local pd = getPlayerDataFolder()
         local eq = pd and pd:FindFirstChild("Equipment")
         if not eq then return end
-        local db = getKaitunItemDb()
         local bestBySlot = {}
         local eqBySlot = {}
         for _, item in ipairs(eq:GetChildren()) do
@@ -4736,7 +4742,7 @@ do (function()
             local instId = instV and tostring(instV.Value or "") or tostring(item.Name)
             local isEqV = item:FindFirstChild("isEquip")
             local isEq = isEqV and isEqV.Value == true
-            local info = (type(db) == "table") and db[uid] or nil
+            local info = getKaitunItemInfo(uid)
             local slot = nil
             local score = 0
             local reqLv = 0
