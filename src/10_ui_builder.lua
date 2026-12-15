@@ -1681,7 +1681,7 @@ do
         ui.lblStats   = gbAccount:AddLabel("Race: ? | SP: 0 | Ping: 0ms", true)
         gbAccount:AddLabel(("Engine: %s · UI: BeverlyLIB"):format(tostring(ClientCtx.Edition or "Premium")), true)
         if isFreeEdition then
-            gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2)", true)
+            gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2) · Speed 25 st/s", true)
         end
         gbAccount:AddButton({ Text = "Unload Hub", Risky = true, Tooltip = "Confirm before unloading the UI and session resources", Func = function()
             Window:AddDialog("Fluffy_UnloadHub", {
@@ -1828,8 +1828,10 @@ do
         S.ui.groundedMovement = false
         S.gather.glideNodes = true
         S.gather.stealthUnder = nil
-        S.ui.glideSpeed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 26, 65)
-        S.player.flySpeed = math.clamp(tonumber(S.player.flySpeed) or 52, 20, 65)
+        local maxSpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+        local minSpd = math.min(26, maxSpd)
+        S.ui.glideSpeed = math.clamp(tonumber(S.ui.glideSpeed) or maxSpd, minSpd, maxSpd)
+        S.player.flySpeed = math.clamp(tonumber(S.player.flySpeed) or math.min(52, maxSpd), 20, maxSpd)
         if S.farm.posMode == "Above" then
             S.farm.posMode = "Below"
             local ddPos = Library.Options and Library.Options.FarmPosMode

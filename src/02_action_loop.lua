@@ -1502,9 +1502,10 @@ do (function()
         -- 1st bounded recovery: clear stale anchor, re-verify quarantine, apply soft speed cap & brief notice
         movement.blocked = false
         movement.lastCorrectionAt = now
-        local curSpeed = math.min(math.clamp(tonumber(S.ui and S.ui.glideSpeed) or 145, 5, 380),
-            math.clamp(tonumber(S.player and S.player.flySpeed) or 80, 5, 350))
-        movement.speedCap = math.max(48, math.min(movement.speedCap or curSpeed, curSpeed * 0.75))
+        local maxBackoffSpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+        local curSpeed = math.min(math.clamp(tonumber(S.ui and S.ui.glideSpeed) or maxBackoffSpd, 5, maxBackoffSpd),
+            math.clamp(tonumber(S.player and S.player.flySpeed) or maxBackoffSpd, 5, maxBackoffSpd))
+        movement.speedCap = math.max(math.min(48, maxBackoffSpd), math.min(movement.speedCap or curSpeed, curSpeed * 0.75))
         movement.backoffUntil = now + 0.25
         movement.lastAction = "BACKOFF_REVERIFY"
         lastWrittenCF, lastWrittenRoot = nil, nil
@@ -1848,12 +1849,13 @@ do (function()
         end
         hrp.AssemblyAngularVelocity = Vector3.zero
 
-        -- Combat always uses bounded steps inside the empirically verified <=65 st/s safe band.
-        local speed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 5, 65)
+        -- Combat always uses bounded steps inside the empirically verified safe band (Premium <=65 st/s, Free <=25 st/s).
+        local maxCombatSpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+        local speed = math.clamp(tonumber(S.ui.glideSpeed) or maxCombatSpd, 5, maxCombatSpd)
         if hoverMode then
-            speed = math.min(speed, math.clamp(tonumber(S.player.flySpeed) or 52, 5, 65))
+            speed = math.min(speed, math.clamp(tonumber(S.player.flySpeed) or math.min(52, maxCombatSpd), 5, maxCombatSpd))
         elseif S.farm.movementGuard then
-            speed = math.min(speed, 65)
+            speed = math.min(speed, maxCombatSpd)
         end
         if CombatState.movement.speedCap then
             local lastCorrAt = CombatState.movement.lastCorrectionAt or 0

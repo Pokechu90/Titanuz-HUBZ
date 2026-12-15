@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "3.5",
+    Version       = "3.6",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -292,6 +292,7 @@ local ClientCtx = {
     Window        = nil,
 }
 ClientCtx.IsFreeEdition = (ClientCtx.Edition == "Free") or (ClientCtx.AllowInstaKill == false)
+ClientCtx.MaxSafeSpeed  = ClientCtx.IsFreeEdition and 25 or 65
 do
     local e = type(getgenv) == "function" and getgenv() or _G
     if type(e) == "table" then e.ClientCtx = ClientCtx end
@@ -387,7 +388,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "3.5",
+    version = "3.6",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -744,6 +745,9 @@ function ClientCtx.enforceFreeEditionLimits()
     S.vis.noShake = false
     S.vis.fovEnabled = false
     S.vis.infZoom = false
+    -- Free Edition Swim-Fly / Tween speed cap: 25 st/s (Premium: 65 st/s)
+    S.ui.glideSpeed = 25
+    S.player.flySpeed = 25
     return true
 end
 ClientCtx.enforceFreeEditionLimits()
@@ -2414,7 +2418,9 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
     -- Direct Swim-Fly transit (<= 65 st/s): verified 0-rubberband across >4,000 studs of solid terrain.
     -- Uses RAII Swimming state + baseline-preserving Noclip + AssemblyLinearVelocity (no instant TP / no BodyMovers).
     local tok = _moveToken
-    local speed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 26, 65)
+    local maxSpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+    local minSpd = math.min(26, maxSpd)
+    local speed = math.clamp(tonumber(S.ui.glideSpeed) or maxSpd, minSpd, maxSpd)
     local moveHum = hum
     if not setSwimHold("Glide", true) or not setNoclipOwner("Glide", true) then
         setSwimHold("Glide", false)
@@ -2510,8 +2516,8 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
                 elseif cls ~= "hub-ordered" and cls ~= "normal gameplay" then
                     ClientCtx.MovementStatus.largeCorrections = ClientCtx.MovementStatus.largeCorrections + 1
                     profile.corrections = profile.corrections + 1
-                    local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, 28)
-                    local globalFloor = math.min(26, math.clamp(tonumber(S.ui.glideSpeed) or 26, 26, 65))
+                    local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, math.min(28, maxSpd))
+                    local globalFloor = math.min(minSpd, math.clamp(tonumber(S.ui.glideSpeed) or minSpd, minSpd, maxSpd))
                     local newCap = math.max(minimum, globalFloor, speed * 0.5)
                     profile.speedCap = newCap
                     _globalTransitSpeedCap = math.min(_globalTransitSpeedCap or math.huge, newCap)
@@ -4474,9 +4480,10 @@ do (function()
         -- 1st bounded recovery: clear stale anchor, re-verify quarantine, apply soft speed cap & brief notice
         movement.blocked = false
         movement.lastCorrectionAt = now
-        local curSpeed = math.min(math.clamp(tonumber(S.ui and S.ui.glideSpeed) or 145, 5, 380),
-            math.clamp(tonumber(S.player and S.player.flySpeed) or 80, 5, 350))
-        movement.speedCap = math.max(48, math.min(movement.speedCap or curSpeed, curSpeed * 0.75))
+        local maxBackoffSpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+        local curSpeed = math.min(math.clamp(tonumber(S.ui and S.ui.glideSpeed) or maxBackoffSpd, 5, maxBackoffSpd),
+            math.clamp(tonumber(S.player and S.player.flySpeed) or maxBackoffSpd, 5, maxBackoffSpd))
+        movement.speedCap = math.max(math.min(48, maxBackoffSpd), math.min(movement.speedCap or curSpeed, curSpeed * 0.75))
         movement.backoffUntil = now + 0.25
         movement.lastAction = "BACKOFF_REVERIFY"
         lastWrittenCF, lastWrittenRoot = nil, nil
@@ -4820,12 +4827,13 @@ do (function()
         end
         hrp.AssemblyAngularVelocity = Vector3.zero
 
-        -- Combat always uses bounded steps inside the empirically verified <=65 st/s safe band.
-        local speed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 5, 65)
+        -- Combat always uses bounded steps inside the empirically verified safe band (Premium <=65 st/s, Free <=25 st/s).
+        local maxCombatSpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+        local speed = math.clamp(tonumber(S.ui.glideSpeed) or maxCombatSpd, 5, maxCombatSpd)
         if hoverMode then
-            speed = math.min(speed, math.clamp(tonumber(S.player.flySpeed) or 52, 5, 65))
+            speed = math.min(speed, math.clamp(tonumber(S.player.flySpeed) or math.min(52, maxCombatSpd), 5, maxCombatSpd))
         elseif S.farm.movementGuard then
-            speed = math.min(speed, 65)
+            speed = math.min(speed, maxCombatSpd)
         end
         if CombatState.movement.speedCap then
             local lastCorrAt = CombatState.movement.lastCorrectionAt or 0
@@ -20657,7 +20665,8 @@ do (function()
                 dir = dir - Vector3.yAxis
             end
 
-            local spd = math.clamp(tonumber(S.player.flySpeed) or 52, 20, 65)
+            local maxFlySpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+            local spd = math.clamp(tonumber(S.player.flySpeed) or math.min(52, maxFlySpd), 20, maxFlySpd)
             local stepDt = tonumber(dt) or 0
             if stepDt ~= stepDt then stepDt = 0 end
             stepDt = math.clamp(stepDt, 0, 0.06)
@@ -24797,7 +24806,7 @@ do
         ui.lblStats   = gbAccount:AddLabel("Race: ? | SP: 0 | Ping: 0ms", true)
         gbAccount:AddLabel(("Engine: %s · UI: BeverlyLIB"):format(tostring(ClientCtx.Edition or "Premium")), true)
         if isFreeEdition then
-            gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2)", true)
+            gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2) · Speed 25 st/s", true)
         end
         gbAccount:AddButton({ Text = "Unload Hub", Risky = true, Tooltip = "Confirm before unloading the UI and session resources", Func = function()
             Window:AddDialog("Fluffy_UnloadHub", {
@@ -24944,8 +24953,10 @@ do
         S.ui.groundedMovement = false
         S.gather.glideNodes = true
         S.gather.stealthUnder = nil
-        S.ui.glideSpeed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 26, 65)
-        S.player.flySpeed = math.clamp(tonumber(S.player.flySpeed) or 52, 20, 65)
+        local maxSpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+        local minSpd = math.min(26, maxSpd)
+        S.ui.glideSpeed = math.clamp(tonumber(S.ui.glideSpeed) or maxSpd, minSpd, maxSpd)
+        S.player.flySpeed = math.clamp(tonumber(S.player.flySpeed) or math.min(52, maxSpd), 20, maxSpd)
         if S.farm.posMode == "Above" then
             S.farm.posMode = "Below"
             local ddPos = Library.Options and Library.Options.FarmPosMode

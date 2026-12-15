@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "3.5",
+    Version       = "3.6",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -292,6 +292,7 @@ local ClientCtx = {
     Window        = nil,
 }
 ClientCtx.IsFreeEdition = (ClientCtx.Edition == "Free") or (ClientCtx.AllowInstaKill == false)
+ClientCtx.MaxSafeSpeed  = ClientCtx.IsFreeEdition and 25 or 65
 do
     local e = type(getgenv) == "function" and getgenv() or _G
     if type(e) == "table" then e.ClientCtx = ClientCtx end
@@ -387,7 +388,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "3.5",
+    version = "3.6",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -744,6 +745,9 @@ function ClientCtx.enforceFreeEditionLimits()
     S.vis.noShake = false
     S.vis.fovEnabled = false
     S.vis.infZoom = false
+    -- Free Edition Swim-Fly / Tween speed cap: 25 st/s (Premium: 65 st/s)
+    S.ui.glideSpeed = 25
+    S.player.flySpeed = 25
     return true
 end
 ClientCtx.enforceFreeEditionLimits()
@@ -2414,7 +2418,9 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
     -- Direct Swim-Fly transit (<= 65 st/s): verified 0-rubberband across >4,000 studs of solid terrain.
     -- Uses RAII Swimming state + baseline-preserving Noclip + AssemblyLinearVelocity (no instant TP / no BodyMovers).
     local tok = _moveToken
-    local speed = math.clamp(tonumber(S.ui.glideSpeed) or 65, 26, 65)
+    local maxSpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+    local minSpd = math.min(26, maxSpd)
+    local speed = math.clamp(tonumber(S.ui.glideSpeed) or maxSpd, minSpd, maxSpd)
     local moveHum = hum
     if not setSwimHold("Glide", true) or not setNoclipOwner("Glide", true) then
         setSwimHold("Glide", false)
@@ -2510,8 +2516,8 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
                 elseif cls ~= "hub-ordered" and cls ~= "normal gameplay" then
                     ClientCtx.MovementStatus.largeCorrections = ClientCtx.MovementStatus.largeCorrections + 1
                     profile.corrections = profile.corrections + 1
-                    local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, 28)
-                    local globalFloor = math.min(26, math.clamp(tonumber(S.ui.glideSpeed) or 26, 26, 65))
+                    local minimum = math.clamp(tonumber(hum.WalkSpeed) or 16, 16, math.min(28, maxSpd))
+                    local globalFloor = math.min(minSpd, math.clamp(tonumber(S.ui.glideSpeed) or minSpd, minSpd, maxSpd))
                     local newCap = math.max(minimum, globalFloor, speed * 0.5)
                     profile.speedCap = newCap
                     _globalTransitSpeedCap = math.min(_globalTransitSpeedCap or math.huge, newCap)

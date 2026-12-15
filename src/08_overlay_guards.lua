@@ -1336,7 +1336,8 @@ do (function()
                 dir = dir - Vector3.yAxis
             end
 
-            local spd = math.clamp(tonumber(S.player.flySpeed) or 52, 20, 65)
+            local maxFlySpd = tonumber(ClientCtx.MaxSafeSpeed) or 65
+            local spd = math.clamp(tonumber(S.player.flySpeed) or math.min(52, maxFlySpd), 20, maxFlySpd)
             local stepDt = tonumber(dt) or 0
             if stepDt ~= stepDt then stepDt = 0 end
             stepDt = math.clamp(stepDt, 0, 0.06)
