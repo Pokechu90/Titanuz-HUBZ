@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.2",
+    Version       = "2.3",
     Edition       = "Free", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = false,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.2",
+    version = "2.3",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -534,6 +534,24 @@ local S = {
         mineAnchorPos  = nil,
         autoUpgradeTools = false,
         upgradeToolScope = "Both (Pickaxe + Axe)", -- Both (Pickaxe + Axe) | Pickaxe Only | Axe Only
+        stealthUnderground = false,
+        stealthDepth       = 14,
+    },
+    kaitun = {
+        enabled              = false,
+        targetLevel          = 30,
+        defaultFaction       = "Oath", -- Oath | Outlaw
+        starterClass         = "Warrior", -- Sword / Warrior
+        mineArea             = "Glimmerdeep Cavern",
+        targetOres           = { ["Mithril Ore"] = true, ["Eldrite Ore"] = true },
+        stealthUnderground   = true,
+        stealthDepth         = 14,
+        proxHopEnabled       = true,
+        proxHopRange         = 75,
+        proxHopIgnoreFriends = true,
+        gearUpgradeLv15      = true,
+        gearUpgradeLv30      = true,
+        autoEquipDrops       = true,
     },
     session = {
         autoReconnect  = false,
@@ -2253,6 +2271,29 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
                     targetCF = CFrame.new(tp.X, cave.entry.Y, tp.Z)
                 end
                 break
+            end
+        end
+    end
+
+    -- Underground Stealth Transit for Auto Mine (3-leg: descend -> glide beneath terrain -> ascend at ore)
+    -- Hard-clamped >= -86 so Eldforge's Y < -92 Void Rescue (k1112t) is never triggered.
+    if not _viaCaveEntry and S.gather and S.gather.stealthUnderground and S.gather.mineEnabled then
+        local sp = hrp.Position
+        local tp = targetCF.Position
+        local flatDist = Vector3.new(tp.X - sp.X, 0, tp.Z - sp.Z).Magnitude
+        local notDeepOrGrotto = (sp.Y > -88) and (tp.Y > -88)
+            and not isInMossrootGrottoPos(sp) and not wantsMossrootGrottoPos(tp)
+        if flatDist > 22 and notDeepOrGrotto then
+            local depth = math.clamp(tonumber(S.gather.stealthDepth) or 14, 8, 28)
+            local transitY = math.clamp(math.min(sp.Y, tp.Y) - depth, -86, sp.Y - 4)
+            if transitY < (sp.Y - 3) and transitY < (tp.Y - 3) then
+                local okDown = moveToCFrame(CFrame.new(sp.X, transitY, sp.Z), false, stillWanted, true)
+                if not okDown or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                local okAcross = moveToCFrame(CFrame.new(tp.X, transitY, tp.Z), false, stillWanted, true)
+                if not okAcross or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                return moveToCFrame(targetCF, false, stillWanted, true)
             end
         end
     end
@@ -5075,11 +5116,12 @@ do (function()
         task.wait(math.clamp(tonumber(S.farm.fastM1Rate) or 0.14, 0.05, 0.5))
     end)
 
-    -- Unified combat step helper shared by BOTH MobFarm (02) AND AutoStoryQuest (06)
+    -- Unified combat step helper shared by BOTH MobFarm (02), AutoStoryQuest (06), AND KaitunMining (06)
     local function stepCombatAgainst(target)
         local gatherCombat = S.gather and S.gather.enabled and CombatState.gatherCombatActive
         local bountyCombat = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
-        if not (isAnyFarmActive() or S.quests.autoStoryQuest or bountyCombat or gatherCombat) or CombatState.playerGuardPaused or CombatState.acAlertPaused
+        local kaitunCombat = S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil
+        if not (isAnyFarmActive() or S.quests.autoStoryQuest or bountyCombat or gatherCombat or kaitunCombat) or CombatState.playerGuardPaused or CombatState.acAlertPaused
             or (S.player.flyEnabled and not (ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement()))
             or CombatState.movement.blocked or ClientCtx.isMoveActive() then
             clearCombatHold()
@@ -5102,7 +5144,8 @@ do (function()
                 local arrived = ClientCtx.moveToCFrame(destCF, false, function()
                     local gActive = S.gather and S.gather.enabled and CombatState.gatherCombatActive
                     local bActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
-                    if not ((isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive) and not CombatState.playerGuardPaused and not CombatState.acAlertPaused
+                    local kActive = S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil
+                    if not ((isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive or kActive) and not CombatState.playerGuardPaused and not CombatState.acAlertPaused
                         and not CombatState.movement.blocked and isMobAlive(target)) then
                         return false
                     end
@@ -5175,8 +5218,9 @@ do (function()
             CombatState.approachActive = false
             local gActive = S.gather and S.gather.enabled and CombatState.gatherCombatActive
             local bActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
+            local kActive = S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil
             if not isAliveEpoch() or not isMobAlive(target) or CombatState.playerGuardPaused or CombatState.acAlertPaused or CombatState.movement.blocked
-                or not (isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive) then return false end
+                or not (isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive or kActive) then return false end
             hrp = getHRP()
             destCF = computeFarmTargetCF(target)
             if not hrp or not destCF then return false end
@@ -12775,6 +12819,8 @@ do (function()
         honeypotsSkipped = 0,
         gatherStatus    = "Idle",
         toolUpgradeStatus = "Idle",
+        kaitunPhase     = "Idle",
+        kaitunStatus    = "Off",
     }
     local QS = ClientCtx.QuestsState
     local honeypotBlacklist = setmetatable({}, { __mode = "k" })
@@ -13065,8 +13111,8 @@ do (function()
     end
 
     local function buildHuntOptionsFromList(hunts)
-        local opts = { "Auto (Easiest)" }
-        local seen = { ["Auto (Easiest)"] = true }
+        local opts = { "Auto (Easiest)", "Highest XP (Non-Boss)" }
+        local seen = { ["Auto (Easiest)"] = true, ["Highest XP (Non-Boss)"] = true }
         for _, h in ipairs(type(hunts) == "table" and hunts or {}) do
             if type(h) == "table" and h.Id and h.Status ~= "locked" and h.Status ~= "soon" and h.Available ~= false then
                 local label = formatHuntOption(h)
@@ -13162,7 +13208,21 @@ do (function()
 
         local bestHunt = nil
         local wanted = tostring(S.quests.preferHuntTarget or "Auto (Easiest)")
-        if wanted ~= "" and wanted ~= "Auto (Easiest)" then
+        if wanted == "Highest XP (Non-Boss)" then
+            local bestXpScore = -math.huge
+            for _, h in ipairs(eligible) do
+                if not h.Boss then
+                    local rawXp = tonumber(h.Exp or h.XP or h.RewardExp or h.RewardXP)
+                    local lvVal = tonumber(h.Level) or 1
+                    local cnt = math.max(tonumber(h.Count) or 1, 1)
+                    local xpScore = rawXp and (rawXp / cnt) or (lvVal * 1000 - cnt * 5)
+                    if xpScore > bestXpScore then
+                        bestXpScore = xpScore
+                        bestHunt = h
+                    end
+                end
+            end
+        elseif wanted ~= "" and wanted ~= "Auto (Easiest)" then
             local wantedId = wanted:match("^(.-)%s*·") or wanted
             for _, h in ipairs(eligible) do
                 if tostring(h.Id or "") == wantedId or tostring(h.Mob or "") == wanted or tostring(h.Mob or "") == wantedId then
@@ -16302,6 +16362,17 @@ do (function()
                     task.wait(0.4)
                     return
                 end
+                -- When stealth underground mining is enabled and waiting for respawn, tuck below terrain safely (>= -86)
+                if hrpCur and S.gather.stealthUnderground and mineAreaPos.Y > -88 then
+                    local depth = math.clamp(tonumber(S.gather.stealthDepth) or 14, 8, 28)
+                    local waitY = math.clamp(mineAreaPos.Y - depth, -86, mineAreaPos.Y - 4)
+                    if hrpCur.Position.Y > (waitY + 3) then
+                        QS.gatherStatus = ("Stealth wait (%s)"):format(mineAreaName)
+                        moveToCFrame(CFrame.new(hrpCur.Position.X, waitY, hrpCur.Position.Z), false, function()
+                            return S.gather.enabled and S.gather.stealthUnderground and not isGuardPaused()
+                        end, true)
+                    end
+                end
                 QS.gatherStatus = ("Waiting respawn (%s)"):format(mineAreaName)
                 task.wait(0.6)
                 return
@@ -17400,6 +17471,336 @@ do (function()
 
         XS.busy = false
         task.wait(0.4)
+    end)
+
+    -- ========================================================================
+    -- KAITUN MINING (FRESH ACCOUNT -> LV 30 MITHRIL PICKAXE -> STEALTH MINE)
+    -- ========================================================================
+    local kaitunWasOn = false
+    local kaitunTutDone = false
+    local kaitunGearDone = {}
+    local kaitunLastEquipAt = 0
+    local kaitunLastGuildPollAt = 0
+    local kaitunItemDbCache = nil
+
+    local function getKaitunItemDb()
+        if kaitunItemDbCache ~= nil then return kaitunItemDbCache end
+        local ok, db = pcall(function()
+            local mods = ReplicatedStorage:FindFirstChild("Modules")
+            local sharedM = mods and mods:FindFirstChild("Shared")
+            local dataM = sharedM and sharedM:FindFirstChild("Data")
+            local itemM = dataM and (dataM:FindFirstChild("ItemDatabase") or dataM:FindFirstChild("Items"))
+            return itemM and require(itemM) or nil
+        end)
+        kaitunItemDbCache = (ok and type(db) == "table") and db or false
+        return kaitunItemDbCache
+    end
+
+    local function autoEquipBestDroppedGear(myLv)
+        local Events = type(ClientCtx.getEvents) == "function" and ClientCtx.getEvents() or nil
+        if not Events or not Events.Server or type(Events.Server.Fire) ~= "function" then return end
+        local pd = getPlayerDataFolder()
+        local eq = pd and pd:FindFirstChild("Equipment")
+        if not eq then return end
+        local db = getKaitunItemDb()
+        local bestBySlot = {}
+        local eqBySlot = {}
+        for _, item in ipairs(eq:GetChildren()) do
+            local uidV = item:FindFirstChild("itemUID") or item:FindFirstChild("UID") or item:FindFirstChild("ItemId")
+            local uid = uidV and tostring(uidV.Value or "") or tostring(item.Name)
+            local instV = item:FindFirstChild("instanceID") or item:FindFirstChild("InstanceID")
+            local instId = instV and tostring(instV.Value or "") or tostring(item.Name)
+            local isEqV = item:FindFirstChild("isEquip")
+            local isEq = isEqV and isEqV.Value == true
+            local info = (type(db) == "table") and db[uid] or nil
+            local slot = nil
+            local score = 0
+            local reqLv = 0
+            if type(info) == "table" then
+                local cat = tostring(info.Type or info.Category or info.Slot or ""):lower()
+                reqLv = tonumber(info.Level or info.LevelReq or info.MinLevel) or 0
+                if cat:find("helmet", 1, true) or cat:find("head", 1, true) then slot = "Helmet"
+                elseif cat:find("chest", 1, true) or cat:find("armor", 1, true) then slot = "Chest"
+                elseif cat:find("leg", 1, true) or cat:find("pants", 1, true) then slot = "Legs"
+                elseif cat:find("boot", 1, true) or cat:find("feet", 1, true) then slot = "Boots"
+                elseif cat:find("sword", 1, true) or cat:find("weapon", 1, true) then slot = "Weapon"
+                end
+                score = (tonumber(info.Damage or info.Attack or info.Defense or info.HP or info.Health) or 0) * 10 + reqLv * 25
+            end
+            if slot and reqLv <= myLv and instId ~= "" then
+                if isEq then
+                    if not eqBySlot[slot] or score > eqBySlot[slot].score then
+                        eqBySlot[slot] = { instId = instId, score = score, uid = uid }
+                    end
+                end
+                if not bestBySlot[slot] or score > bestBySlot[slot].score then
+                    bestBySlot[slot] = { instId = instId, score = score, uid = uid, isEq = isEq }
+                end
+            end
+        end
+        for slot, best in pairs(bestBySlot) do
+            local cur = eqBySlot[slot]
+            if not best.isEq and (not cur or best.score > cur.score) then
+                pcall(function() Events.Server:Fire("InventoryServer", "Equip", best.instId) end)
+                task.wait(0.15)
+            end
+        end
+    end
+
+    local function tryCraftKaitunWeapon(checkpointLv)
+        local Events = type(ClientCtx.getEvents) == "function" and ClientCtx.getEvents() or nil
+        if not Events or not Events.Server or type(Events.Server.Fire) ~= "function" then return false end
+        local pd = getPlayerDataFolder()
+        if not pd then return false end
+        local recipe = (checkpointLv >= 30)
+            and { uid = "mithril_sword", label = "Mithril Sword", req = { mithril_bar = 4, heavy_leather = 2, sapphire = 1, mantis_blade = 2 } }
+            or  { uid = "iron_sword",    label = "Iron Sword",    req = { iron_bar = 4, medium_leather = 2 } }
+
+        -- Check if already owned
+        local eq = pd:FindFirstChild("Equipment")
+        if eq then
+            for _, item in ipairs(eq:GetChildren()) do
+                local uidV = item:FindFirstChild("itemUID") or item:FindFirstChild("UID")
+                if uidV and tostring(uidV.Value) == recipe.uid then
+                    local isEqV = item:FindFirstChild("isEquip")
+                    local instV = item:FindFirstChild("instanceID")
+                    if instV and not (isEqV and isEqV.Value == true) then
+                        pcall(function() Events.Server:Fire("InventoryServer", "Equip", tostring(instV.Value)) end)
+                    end
+                    return true
+                end
+            end
+        end
+
+        -- Check material counts (only craft if materials are already on hand so we never stall leveling)
+        local counts = {}
+        for _, folderName in ipairs({ "Materials", "Items", "Inventory", "Resources" }) do
+            local f = pd:FindFirstChild(folderName)
+            if f then
+                for _, ch in ipairs(f:GetChildren()) do
+                    local id = ch:FindFirstChild("itemUID") and tostring(ch.itemUID.Value) or tostring(ch.Name)
+                    local amt = ch:IsA("ValueBase") and tonumber(ch.Value)
+                        or (ch:FindFirstChild("Amount") and tonumber(ch.Amount.Value))
+                        or (ch:FindFirstChild("Count") and tonumber(ch.Count.Value)) or 1
+                    counts[id] = (counts[id] or 0) + (amt or 0)
+                end
+            end
+        end
+        for matId, need in pairs(recipe.req) do
+            if (counts[matId] or 0) < need then
+                return false
+            end
+        end
+
+        QS.kaitunStatus = "Crafting " .. recipe.label .. " at Sutz..."
+        travelToNPC("Sutz the Blacksmith", 12)
+        pcall(function() Events.Server:Fire("CraftingServer", "Craft", recipe.uid) end)
+        task.wait(0.8)
+        autoEquipBestDroppedGear(checkpointLv)
+        notify("Kaitun Mining", "Crafted & equipped " .. recipe.label .. "!", 3)
+        return true
+    end
+
+    local function runKaitunTutorialSkip()
+        local adv = getAddonRemote("AdventurerFn")
+        if not adv or not adv:IsA("RemoteFunction") then
+            kaitunTutDone = true
+            return true
+        end
+        local okA, stA = pcall(function() return adv:InvokeServer("State") end)
+        if not okA or type(stA) ~= "table" then return false end
+        local step = tostring(stA.tutorial or "done")
+        local reg = stA.registered == true
+        QS.tutorialStep = step
+        QS.registered = reg
+        if step == "done" then
+            kaitunTutDone = true
+            return true
+        end
+        QS.kaitunPhase = "Tutorial Skip"
+        if (not reg) or step == "toBram" then
+            QS.kaitunStatus = "Tutorial: Registering at Bram"
+            travelToNPC("Bram the Guildmaster")
+            pcall(function() adv:InvokeServer("Register") end)
+            task.wait(0.5)
+            return false
+        elseif step == "toBoard" then
+            QS.kaitunStatus = "Tutorial: Taking 1st Guild Hunt"
+            if type(ClientCtx.clearCombatHold) == "function" then ClientCtx.clearCombatHold() end
+            moveToCFrame(CFrame.new(1650, findGroundY(1650, 345, 300), 345), false, function()
+                return S.kaitun and S.kaitun.enabled and not isGuardPaused()
+            end)
+            pollGuildBoard(true)
+            task.wait(0.6)
+            return false
+        elseif step == "quest" then
+            QS.kaitunStatus = "Tutorial: Skipping 1st Hunt..."
+            local huntName = nil
+            local gbFn = getAddonRemote("GuildBoardFn")
+            if gbFn and gbFn:IsA("RemoteFunction") then
+                local okG, stG = pcall(function() return gbFn:InvokeServer("State") end)
+                if okG and type(stG) == "table" and type(stG.Hunts) == "table" then
+                    for _, h in ipairs(stG.Hunts) do
+                        if type(h) == "table" and h.Status == "active" then
+                            huntName = tostring(h.Id or h.Name or h.Mob or "")
+                            break
+                        end
+                    end
+                end
+            end
+            local okSkip, resSkip = pcall(function() return adv:InvokeServer("SkipQuest", huntName) end)
+            if okSkip and type(resSkip) == "table" and resSkip.ok then
+                kaitunTutDone = true
+                notify("Kaitun Mining", "Tutorial skipped cleanly!", 3)
+                task.wait(0.4)
+                return true
+            end
+            task.wait(0.6)
+            return false
+        elseif step == "finishing" then
+            QS.kaitunStatus = "Tutorial: Completing..."
+            pcall(function() adv:InvokeServer("Done") end)
+            kaitunTutDone = true
+            task.wait(0.4)
+            return true
+        end
+        return false
+    end
+
+    spawnLoop("KaitunMining", function()
+        local K = S.kaitun
+        if not K or not K.enabled then
+            if kaitunWasOn then
+                kaitunWasOn = false
+                S.gather.mineEnabled = false
+                S.gather.autoUpgradeTools = false
+                S.quests.autoGuildBoard = false
+                S.farm.instaKill = false
+                if type(ClientCtx.clearCombatHold) == "function" then ClientCtx.clearCombatHold() end
+                QS.kaitunPhase = "Idle"
+                QS.kaitunStatus = "Off"
+            end
+            task.wait(0.6)
+            return
+        end
+
+        kaitunWasOn = true
+        if isGuardPaused() then
+            QS.kaitunStatus = "Paused (Safety Guard)"
+            task.wait(0.5)
+            return
+        end
+        if not isLocalAlive() or (type(ClientCtx.isCharacterDeployed) == "function" and not ClientCtx.isCharacterDeployed()) then
+            QS.kaitunPhase = "Onboarding"
+            QS.kaitunStatus = "Menu / Deploying..."
+            task.wait(0.6)
+            return
+        end
+
+        local myLv = tonumber(getStatVal("Level")) or 1
+        local targetLv = math.max(tonumber(K.targetLevel) or 30, 1)
+        local pickTier = getBestGatherToolTier("Ore")
+        local now = os.clock()
+
+        -- Smart Lv 30+ Resume: jump straight to Mithril Pickaxe (if missing) or Stealth Underground Auto Mine
+        if myLv >= targetLv then
+            S.quests.autoGuildBoard = false
+            S.farm.instaKill = false
+            if pickTier < 4 then
+                QS.kaitunPhase = "Mithril Pickaxe"
+                QS.kaitunStatus = ("Crafting Pickaxe (Tier %d -> 4): %s"):format(pickTier, tostring(QS.toolUpgradeStatus or ""))
+                S.gather.mineEnabled = false
+                S.gather.upgradeToolScope = "Pickaxe Only"
+                S.gather.autoUpgradeTools = true
+                task.wait(0.6)
+                return
+            end
+
+            if K.gearUpgradeLv30 and not kaitunGearDone[30] then
+                kaitunGearDone[30] = true
+                if K.autoEquipDrops then pcall(autoEquipBestDroppedGear, myLv) end
+                pcall(tryCraftKaitunWeapon, 30)
+            end
+
+            QS.kaitunPhase = "Stealth Mining"
+            S.gather.autoUpgradeTools = false
+            S.gather.mineArea = tostring(K.mineArea or "Glimmerdeep Cavern")
+            S.gather.stealthUnderground = (K.stealthUnderground ~= false)
+            S.gather.stealthDepth = math.clamp(tonumber(K.stealthDepth) or 14, 8, 28)
+            local ores = {}
+            local anyOre = false
+            if type(K.targetOres) == "table" then
+                for k, v in pairs(K.targetOres) do
+                    if v == true then ores[k] = true; anyOre = true end
+                end
+            end
+            if not anyOre then
+                ores["Mithril Ore"] = true
+                ores["Eldrite Ore"] = true
+            end
+            S.gather.oreTargets = ores
+            S.gather.mineEnabled = true
+            QS.kaitunStatus = ("%s | %s"):format(S.gather.mineArea, tostring(QS.gatherStatus or "Mining"))
+            task.wait(0.6)
+            return
+        end
+
+        -- Phase 1: Tutorial Skip (Register Bram -> Take 1st Hunt -> SkipQuest)
+        if not kaitunTutDone then
+            if not runKaitunTutorialSkip() then
+                task.wait(0.4)
+                return
+            end
+        end
+
+        -- Phase 2b: Lv 15 Gear Checkpoint (Iron Pickaxe Tier 2 + simple Sword craft if mats available + best drops)
+        if myLv >= 15 and K.gearUpgradeLv15 and not kaitunGearDone[15] then
+            if pickTier < 2 then
+                QS.kaitunPhase = "Lv 15 Gear"
+                QS.kaitunStatus = ("Iron Pickaxe (Tier %d -> 2): %s"):format(pickTier, tostring(QS.toolUpgradeStatus or ""))
+                S.quests.autoGuildBoard = false
+                S.gather.mineEnabled = false
+                S.gather.upgradeToolScope = "Pickaxe Only"
+                S.gather.autoUpgradeTools = true
+                task.wait(0.6)
+                return
+            end
+            S.gather.autoUpgradeTools = false
+            kaitunGearDone[15] = true
+            if K.autoEquipDrops then pcall(autoEquipBestDroppedGear, myLv) end
+            pcall(tryCraftKaitunWeapon, 15)
+        end
+
+        -- Phase 2a: Lv 1 -> 30 Grind (InstaKill + Highest-XP Non-Boss Guild Hunt + Auto Promote)
+        S.gather.mineEnabled = false
+        S.gather.autoUpgradeTools = false
+        S.farm.instaKill = true
+        S.quests.autoGuildBoard = true
+        S.quests.autoAcceptPromo = true
+        S.quests.preferHuntType = "Non-Boss Only"
+        S.quests.preferHuntTarget = "Highest XP (Non-Boss)"
+
+        if K.autoEquipDrops and (now - kaitunLastEquipAt) >= 15 then
+            kaitunLastEquipAt = now
+            pcall(autoEquipBestDroppedGear, myLv)
+        end
+
+        if (now - kaitunLastGuildPollAt) >= 4.0 or not (ClientCtx.Combat and ClientCtx.Combat.activeHuntMob) then
+            kaitunLastGuildPollAt = now
+            pollGuildBoard(true)
+        end
+
+        QS.kaitunPhase = ("Leveling Lv %d/%d"):format(myLv, targetLv)
+        local huntMob = ClientCtx.Combat and ClientCtx.Combat.activeHuntMob
+        if huntMob and huntMob ~= "" then
+            QS.kaitunStatus = tostring(QS.activeHuntText or ("Hunting " .. huntMob))
+            fightMobType(huntMob)
+            task.wait(0.12)
+            return
+        end
+
+        QS.kaitunStatus = "Waiting Guild Board hunt..."
+        task.wait(0.5)
     end)
 end)() end
 
@@ -19500,6 +19901,7 @@ do (function()
         end
     end))
 
+    local lastMiningProxHopAt = 0
     spawnLoop("SafetyGuard", function()
         if not isAliveEpoch() then return end
 
@@ -19509,23 +19911,46 @@ do (function()
             end
         end
 
-        if isLocalAlive() and (S.guard.playerGuard or S.guard.nearbyRetreat) then
+        local miningProxHop = (S.kaitun and S.kaitun.enabled and S.kaitun.proxHopEnabled and S.gather and S.gather.mineEnabled) == true
+
+        if isLocalAlive() and (S.guard.playerGuard or S.guard.nearbyRetreat or miningProxHop) then
             local hrp = getHRP()
             local myPos = hrp and hrp.Position
             if myPos then
                 local nearestPlrDist, nearestPlrName = math.huge, nil
+                local nearestMineDist, nearestMineName = math.huge, nil
+                local ignoreMineFriends = (S.kaitun == nil) or (S.kaitun.proxHopIgnoreFriends ~= false)
                 for _, plr in ipairs(Players:GetPlayers()) do
                     if plr ~= LocalPlayer and plr.Character then
-                        if not isPlayerFriendCached(plr) then
-                            local pPos = getModelPos(plr.Character)
-                            if pPos then
-                                local d = (pPos - myPos).Magnitude
-                                if d < nearestPlrDist then
-                                    nearestPlrDist = d
-                                    nearestPlrName = plr.Name
-                                end
+                        local pPos = getModelPos(plr.Character)
+                        if pPos then
+                            local d = (pPos - myPos).Magnitude
+                            local isFr = isPlayerFriendCached(plr)
+                            if not isFr and d < nearestPlrDist then
+                                nearestPlrDist = d
+                                nearestPlrName = plr.Name
+                            end
+                            if (not ignoreMineFriends or not isFr) and d < nearestMineDist then
+                                nearestMineDist = d
+                                nearestMineName = plr.Name
                             end
                         end
+                    end
+                end
+
+                if miningProxHop then
+                    local hopRange = math.clamp(tonumber(S.kaitun.proxHopRange) or 75, 50, 100)
+                    if nearestMineDist <= hopRange and (os.clock() - lastMiningProxHopAt) >= 8.0 then
+                        lastMiningProxHopAt = os.clock()
+                        if type(ClientCtx.clearCombatHold) == "function" then
+                            pcall(ClientCtx.clearCombatHold, true)
+                        end
+                        notify("Kaitun Mining", ("Player %s within %.0fm — hopping server..."):format(tostring(nearestMineName), nearestMineDist), 4)
+                        if type(ClientCtx.hopServer) == "function" then
+                            task.spawn(ClientCtx.hopServer, true)
+                        end
+                        task.wait(2.5)
+                        return
                     end
                 end
 
@@ -20732,14 +21157,122 @@ end
         return false, "fire_failed"
     end
 
+    local lastFreshOnboardAt = 0
+    local function fireGuiBtn(btn)
+        if not btn then return false end
+        local fired = false
+        if type(firesignal) == "function" then
+            pcall(function() firesignal(btn.Activated); fired = true end)
+            if not fired then
+                pcall(function() firesignal(btn.MouseButton1Click); fired = true end)
+            end
+        end
+        return fired
+    end
+
+    function ClientCtx.tryAutoFinishFreshOnboarding()
+        if not isAliveEpoch() then return false, "unloaded" end
+        if not (S.kaitun and S.kaitun.enabled) then return false, "disabled" end
+        local now = os.clock()
+        if (now - lastFreshOnboardAt) < 1.8 then return false, "cooldown" end
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then return false, "no_playergui" end
+
+        -- 1. Race Gacha / Character Customizer (KRaceCustomizer)
+        local raceGui = pg:FindFirstChild("KRaceCustomizer")
+        if raceGui and raceGui:IsA("ScreenGui") and raceGui.Enabled then
+            lastFreshOnboardAt = now
+            if ClientCtx.QuestsState then
+                ClientCtx.QuestsState.kaitunStatus = "Onboarding: Confirming Race..."
+            end
+            local addonIn = getAddonRemote("AddonInput")
+            if addonIn and addonIn:IsA("RemoteEvent") then
+                pcall(function() addonIn:FireServer("Race", "ensure") end)
+                task.wait(0.4)
+            end
+            local savedViaMod = false
+            pcall(function()
+                local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+                local eac = ps and ps:FindFirstChild("EldforgeAddonsClient")
+                local rcMod = eac and eac:FindFirstChild("RaceCustomizer")
+                if rcMod and rcMod:IsA("ModuleScript") then
+                    local rc = require(rcMod)
+                    if type(rc) == "table" and type(rc.Save) == "function" then
+                        rc.Save(true)
+                        savedViaMod = true
+                    end
+                end
+            end)
+            if not savedViaMod then
+                for _, d in ipairs(raceGui:GetDescendants()) do
+                    if d:IsA("TextButton") and d.Visible then
+                        local t = tostring(d.Text or ""):lower()
+                        if t:find("save", 1, true) or t:find("continue", 1, true) or t:find("confirm", 1, true) then
+                            if fireGuiBtn(d) then break end
+                        end
+                    end
+                end
+            end
+            notify("Kaitun Mining", "Confirmed race & appearance.", 2.5)
+            return true, "race_saved"
+        end
+
+        -- 2. Starter Class Picker (Warrior / Sword) if visible before Deploy
+        if not ClientCtx.isCharacterDeployed() then
+            local wantedClass = tostring((S.kaitun and S.kaitun.starterClass) or "Warrior"):lower()
+            for _, gui in ipairs(pg:GetChildren()) do
+                if gui:IsA("ScreenGui") and gui.Enabled then
+                    local gName = gui.Name:lower()
+                    if gName:find("class", 1, true) or gName:find("weapon", 1, true) or gName:find("starter", 1, true) then
+                        local pickedBtn, confirmBtn = nil, nil
+                        for _, d in ipairs(gui:GetDescendants()) do
+                            if (d:IsA("TextButton") or d:IsA("ImageButton")) and d.Visible then
+                                local txt = (d:IsA("TextButton") and tostring(d.Text or "") or tostring(d.Name or "")):lower()
+                                if not pickedBtn and (txt:find(wantedClass, 1, true) or txt:find("sword", 1, true)) then
+                                    pickedBtn = d
+                                elseif not confirmBtn and (txt:find("confirm", 1, true) or txt:find("select", 1, true) or txt:find("choose", 1, true) or txt:find("continue", 1, true)) then
+                                    confirmBtn = d
+                                end
+                            end
+                        end
+                        if pickedBtn then
+                            lastFreshOnboardAt = now
+                            if ClientCtx.QuestsState then
+                                ClientCtx.QuestsState.kaitunStatus = "Onboarding: Picking " .. tostring(S.kaitun.starterClass or "Warrior")
+                            end
+                            fireGuiBtn(pickedBtn)
+                            task.wait(0.25)
+                            if confirmBtn then fireGuiBtn(confirmBtn) end
+                            notify("Kaitun Mining", "Selected starter class: " .. tostring(S.kaitun.starterClass or "Warrior"), 2.5)
+                            return true, "class_picked"
+                        end
+                    end
+                end
+            end
+        end
+
+        return false, "none"
+    end
+
     local joinWebhookSent = false
     spawnLoop("AutoSlotWatcher", function()
-        if S.session and S.session.autoPickFaction then
+        local kaitunOn = (S.kaitun and S.kaitun.enabled == true)
+        if kaitunOn and not ClientCtx.isCharacterDeployed() then
+            local acted = ClientCtx.tryAutoFinishFreshOnboarding()
+            if acted then
+                task.wait(0.8)
+                return
+            end
+        end
+        if (S.session and S.session.autoPickFaction) or kaitunOn then
             local pickAttr = LocalPlayer:GetAttribute("FactionPickK1312bt") == true
             local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
             local pickGui = pg and pg:FindFirstChild("FactionPickK1312bt")
             if pickAttr or (pickGui and pickGui:IsA("ScreenGui") and pickGui.Enabled == true) then
-                ClientCtx.tryAutoPickFaction(false)
+                if kaitunOn and S.session then
+                    S.session.factionChoice = tostring(S.kaitun.defaultFaction or "Oath")
+                end
+                ClientCtx.tryAutoPickFaction(kaitunOn)
             end
         end
         if not joinWebhookSent and ClientCtx.isCharacterDeployed() then
@@ -20764,8 +21297,14 @@ end
             task.wait(1.0)
             return
         end
-        if S.session and S.session.autoPickSlot and not ClientCtx.isCharacterDeployed() then
-            ClientCtx.tryAutoPickSlot(false)
+        if ((S.session and S.session.autoPickSlot) or kaitunOn) and not ClientCtx.isCharacterDeployed() then
+            if kaitunOn and S.session then
+                S.session.autoDeploy = true
+                if tostring(S.session.slotChoice or "") == "" then
+                    S.session.slotChoice = "slot_1"
+                end
+            end
+            ClientCtx.tryAutoPickSlot(kaitunOn)
             task.wait(1.5)
             return
         end
@@ -22238,9 +22777,67 @@ do
             end
         end
 
-        local tab    = catWorld:AddSubTab("Gather & Fish", "pickaxe", "Mining, woodcutting, herbs & fishing")
+        local tab    = catWorld:AddSubTab("Gather & Fish", "pickaxe", "Mining, kaitun, woodcutting, herbs & fishing")
         local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Gathering", IconName = "gem", Description = "Resources, mining & woodcutting" })
+        local gbKaitun = tab:AddGroupbox({ Side = "Right", Name = "Kaitun Mining", IconName = "sparkles", Description = "1-click fresh alt -> Lv 30 Mithril Pickaxe -> Stealth Mine" })
         local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Fishing", IconName = "fish", Description = "Fishing options & crafting access" })
+
+        local tgKaitun = gbKaitun:AddToggle("KaitunMiningEnabled", {
+            Text = "Enable Kaitun Mining", Default = S.kaitun.enabled,
+            Tooltip = "Auto onboard (Oath/Sword) -> skip tutorial -> Lv 30 InstaKill Guild Hunt + Promo + Gear -> Mithril Pickaxe -> Stealth Glimmerdeep Mine",
+            Callback = function(v)
+                S.kaitun.enabled = v
+                if v and type(ClientCtx.resetCombatMovement) == "function" then
+                    ClientCtx.resetCombatMovement()
+                end
+            end,
+        })
+        ClientCtx.Toggles.KaitunMiningEnabled = tgKaitun
+        ui.lblKaitunStatus = gbKaitun:AddLabel("Kaitun: Idle | Off", true)
+        gbKaitun:AddDropdown("KaitunMineArea", {
+            Text = "Lv 30 Mining Area", Default = S.kaitun.mineArea,
+            Values = { "Glimmerdeep Cavern", "Glimmerdeep + Gloomfen", "All Areas", "Silvervein Mine", "Gloomfen North" },
+            Callback = function(v) S.kaitun.mineArea = v end,
+        })
+        bindMulti(gbKaitun, "KaitunTargetOres", "Target Ores (Lv 30+)", S.kaitun, "targetOres", { "Mithril Ore", "Eldrite Ore", "Silver Ore", "Iron Ore", "Copper Ore" }, "Default: Mithril + Eldrite")
+        gbKaitun:AddDropdown("KaitunFaction", {
+            Text = "Default Faction", Default = S.kaitun.defaultFaction,
+            Values = { "Oath", "Outlaw" },
+            Callback = function(v) S.kaitun.defaultFaction = v end,
+        })
+        gbKaitun:AddToggle("KaitunStealth", {
+            Text = "Underground Stealth Transit", Default = S.kaitun.stealthUnderground,
+            Tooltip = "Travel and wait for respawn underneath terrain so players cannot see you flying",
+            Callback = function(v) S.kaitun.stealthUnderground = v end,
+        })
+        local tgKaitunHop = gbKaitun:AddToggle("KaitunProxHop", {
+            Text = "Mining Proximity Auto Hop", Default = S.kaitun.proxHopEnabled,
+            Tooltip = "Hop to another low-pop server when another player gets close while mining",
+            Callback = function(v) S.kaitun.proxHopEnabled = v end,
+        })
+        local depKaitunHop = gbKaitun:AddDependencyBox()
+        depKaitunHop:SetupDependencies({ { tgKaitunHop, true } })
+        depKaitunHop:AddSlider("KaitunProxRange", {
+            Text = "Hop Range", Default = S.kaitun.proxHopRange, Min = 50, Max = 100, Rounding = 0, Suffix = " st",
+            Callback = function(v) S.kaitun.proxHopRange = v end,
+        })
+        depKaitunHop:AddToggle("KaitunIgnoreFriends", {
+            Text = "Ignore Friends", Default = S.kaitun.proxHopIgnoreFriends,
+            Tooltip = "Do not hop if the nearby player is on your Friends list (safe for friended alts)",
+            Callback = function(v) S.kaitun.proxHopIgnoreFriends = v end,
+        })
+        gbKaitun:AddToggle("KaitunGearLv15", {
+            Text = "Upgrade Gear at Lv 15", Default = S.kaitun.gearUpgradeLv15,
+            Callback = function(v) S.kaitun.gearUpgradeLv15 = v end,
+        })
+        gbKaitun:AddToggle("KaitunGearLv30", {
+            Text = "Upgrade Gear at Lv 30", Default = S.kaitun.gearUpgradeLv30,
+            Callback = function(v) S.kaitun.gearUpgradeLv30 = v end,
+        })
+        gbKaitun:AddToggle("KaitunAutoEquip", {
+            Text = "Auto-Equip Dropped Gear", Default = S.kaitun.autoEquipDrops,
+            Callback = function(v) S.kaitun.autoEquipDrops = v end,
+        })
 
         local tgMine = gbLeft:AddToggle("MineEnabled", {
             Text = "Auto Mine", Default = S.gather.mineEnabled,
@@ -22274,6 +22871,11 @@ do
             Text = "Area Radius", Default = S.gather.mineAreaRadius, Min = 80, Max = 800, Rounding = 0, Suffix = " st",
             Tooltip = "Max radius from the selected mining area center or locked anchor",
             Callback = function(v) S.gather.mineAreaRadius = v end,
+        })
+        depMine:AddToggle("StealthUndergroundMine", {
+            Text = "Stealth Underground Transit", Default = S.gather.stealthUnderground,
+            Tooltip = "Drop beneath terrain before gliding to the next ore node (clamped safely above void)",
+            Callback = function(v) S.gather.stealthUnderground = v end,
         })
         depMine:AddButton({
             Text = "Lock Current Pos as Anchor",
@@ -23298,6 +23900,9 @@ do
                     local pt = type(ClientCtx.getBestGatherToolTier) == "function" and ClientCtx.getBestGatherToolTier("Ore") or 0
                     local at = type(ClientCtx.getBestGatherToolTier) == "function" and ClientCtx.getBestGatherToolTier("Tree") or 0
                     ui.lblToolUpgrade:SetText(("Tools: Pick T%d · Axe T%d | %s"):format(pt, at, tostring(qs.toolUpgradeStatus or "Idle")))
+                end
+                if ui.lblKaitunStatus then
+                    ui.lblKaitunStatus:SetText(("Kaitun: %s | %s"):format(tostring(qs.kaitunPhase or "Idle"), tostring(qs.kaitunStatus or "Off")))
                 end
             end
 

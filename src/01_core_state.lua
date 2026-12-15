@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.2",
+    Version       = "2.3",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.2",
+    version = "2.3",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -534,6 +534,24 @@ local S = {
         mineAnchorPos  = nil,
         autoUpgradeTools = false,
         upgradeToolScope = "Both (Pickaxe + Axe)", -- Both (Pickaxe + Axe) | Pickaxe Only | Axe Only
+        stealthUnderground = false,
+        stealthDepth       = 14,
+    },
+    kaitun = {
+        enabled              = false,
+        targetLevel          = 30,
+        defaultFaction       = "Oath", -- Oath | Outlaw
+        starterClass         = "Warrior", -- Sword / Warrior
+        mineArea             = "Glimmerdeep Cavern",
+        targetOres           = { ["Mithril Ore"] = true, ["Eldrite Ore"] = true },
+        stealthUnderground   = true,
+        stealthDepth         = 14,
+        proxHopEnabled       = true,
+        proxHopRange         = 75,
+        proxHopIgnoreFriends = true,
+        gearUpgradeLv15      = true,
+        gearUpgradeLv30      = true,
+        autoEquipDrops       = true,
     },
     session = {
         autoReconnect  = false,
@@ -2253,6 +2271,29 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
                     targetCF = CFrame.new(tp.X, cave.entry.Y, tp.Z)
                 end
                 break
+            end
+        end
+    end
+
+    -- Underground Stealth Transit for Auto Mine (3-leg: descend -> glide beneath terrain -> ascend at ore)
+    -- Hard-clamped >= -86 so Eldforge's Y < -92 Void Rescue (k1112t) is never triggered.
+    if not _viaCaveEntry and S.gather and S.gather.stealthUnderground and S.gather.mineEnabled then
+        local sp = hrp.Position
+        local tp = targetCF.Position
+        local flatDist = Vector3.new(tp.X - sp.X, 0, tp.Z - sp.Z).Magnitude
+        local notDeepOrGrotto = (sp.Y > -88) and (tp.Y > -88)
+            and not isInMossrootGrottoPos(sp) and not wantsMossrootGrottoPos(tp)
+        if flatDist > 22 and notDeepOrGrotto then
+            local depth = math.clamp(tonumber(S.gather.stealthDepth) or 14, 8, 28)
+            local transitY = math.clamp(math.min(sp.Y, tp.Y) - depth, -86, sp.Y - 4)
+            if transitY < (sp.Y - 3) and transitY < (tp.Y - 3) then
+                local okDown = moveToCFrame(CFrame.new(sp.X, transitY, sp.Z), false, stillWanted, true)
+                if not okDown or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                local okAcross = moveToCFrame(CFrame.new(tp.X, transitY, tp.Z), false, stillWanted, true)
+                if not okAcross or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                return moveToCFrame(targetCF, false, stillWanted, true)
             end
         end
     end

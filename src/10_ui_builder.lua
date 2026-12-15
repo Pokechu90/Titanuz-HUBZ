@@ -825,9 +825,67 @@ do
             end
         end
 
-        local tab    = catWorld:AddSubTab("Gather & Fish", "pickaxe", "Mining, woodcutting, herbs & fishing")
+        local tab    = catWorld:AddSubTab("Gather & Fish", "pickaxe", "Mining, kaitun, woodcutting, herbs & fishing")
         local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Gathering", IconName = "gem", Description = "Resources, mining & woodcutting" })
+        local gbKaitun = tab:AddGroupbox({ Side = "Right", Name = "Kaitun Mining", IconName = "sparkles", Description = "1-click fresh alt -> Lv 30 Mithril Pickaxe -> Stealth Mine" })
         local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Fishing", IconName = "fish", Description = "Fishing options & crafting access" })
+
+        local tgKaitun = gbKaitun:AddToggle("KaitunMiningEnabled", {
+            Text = "Enable Kaitun Mining", Default = S.kaitun.enabled,
+            Tooltip = "Auto onboard (Oath/Sword) -> skip tutorial -> Lv 30 InstaKill Guild Hunt + Promo + Gear -> Mithril Pickaxe -> Stealth Glimmerdeep Mine",
+            Callback = function(v)
+                S.kaitun.enabled = v
+                if v and type(ClientCtx.resetCombatMovement) == "function" then
+                    ClientCtx.resetCombatMovement()
+                end
+            end,
+        })
+        ClientCtx.Toggles.KaitunMiningEnabled = tgKaitun
+        ui.lblKaitunStatus = gbKaitun:AddLabel("Kaitun: Idle | Off", true)
+        gbKaitun:AddDropdown("KaitunMineArea", {
+            Text = "Lv 30 Mining Area", Default = S.kaitun.mineArea,
+            Values = { "Glimmerdeep Cavern", "Glimmerdeep + Gloomfen", "All Areas", "Silvervein Mine", "Gloomfen North" },
+            Callback = function(v) S.kaitun.mineArea = v end,
+        })
+        bindMulti(gbKaitun, "KaitunTargetOres", "Target Ores (Lv 30+)", S.kaitun, "targetOres", { "Mithril Ore", "Eldrite Ore", "Silver Ore", "Iron Ore", "Copper Ore" }, "Default: Mithril + Eldrite")
+        gbKaitun:AddDropdown("KaitunFaction", {
+            Text = "Default Faction", Default = S.kaitun.defaultFaction,
+            Values = { "Oath", "Outlaw" },
+            Callback = function(v) S.kaitun.defaultFaction = v end,
+        })
+        gbKaitun:AddToggle("KaitunStealth", {
+            Text = "Underground Stealth Transit", Default = S.kaitun.stealthUnderground,
+            Tooltip = "Travel and wait for respawn underneath terrain so players cannot see you flying",
+            Callback = function(v) S.kaitun.stealthUnderground = v end,
+        })
+        local tgKaitunHop = gbKaitun:AddToggle("KaitunProxHop", {
+            Text = "Mining Proximity Auto Hop", Default = S.kaitun.proxHopEnabled,
+            Tooltip = "Hop to another low-pop server when another player gets close while mining",
+            Callback = function(v) S.kaitun.proxHopEnabled = v end,
+        })
+        local depKaitunHop = gbKaitun:AddDependencyBox()
+        depKaitunHop:SetupDependencies({ { tgKaitunHop, true } })
+        depKaitunHop:AddSlider("KaitunProxRange", {
+            Text = "Hop Range", Default = S.kaitun.proxHopRange, Min = 50, Max = 100, Rounding = 0, Suffix = " st",
+            Callback = function(v) S.kaitun.proxHopRange = v end,
+        })
+        depKaitunHop:AddToggle("KaitunIgnoreFriends", {
+            Text = "Ignore Friends", Default = S.kaitun.proxHopIgnoreFriends,
+            Tooltip = "Do not hop if the nearby player is on your Friends list (safe for friended alts)",
+            Callback = function(v) S.kaitun.proxHopIgnoreFriends = v end,
+        })
+        gbKaitun:AddToggle("KaitunGearLv15", {
+            Text = "Upgrade Gear at Lv 15", Default = S.kaitun.gearUpgradeLv15,
+            Callback = function(v) S.kaitun.gearUpgradeLv15 = v end,
+        })
+        gbKaitun:AddToggle("KaitunGearLv30", {
+            Text = "Upgrade Gear at Lv 30", Default = S.kaitun.gearUpgradeLv30,
+            Callback = function(v) S.kaitun.gearUpgradeLv30 = v end,
+        })
+        gbKaitun:AddToggle("KaitunAutoEquip", {
+            Text = "Auto-Equip Dropped Gear", Default = S.kaitun.autoEquipDrops,
+            Callback = function(v) S.kaitun.autoEquipDrops = v end,
+        })
 
         local tgMine = gbLeft:AddToggle("MineEnabled", {
             Text = "Auto Mine", Default = S.gather.mineEnabled,
@@ -861,6 +919,11 @@ do
             Text = "Area Radius", Default = S.gather.mineAreaRadius, Min = 80, Max = 800, Rounding = 0, Suffix = " st",
             Tooltip = "Max radius from the selected mining area center or locked anchor",
             Callback = function(v) S.gather.mineAreaRadius = v end,
+        })
+        depMine:AddToggle("StealthUndergroundMine", {
+            Text = "Stealth Underground Transit", Default = S.gather.stealthUnderground,
+            Tooltip = "Drop beneath terrain before gliding to the next ore node (clamped safely above void)",
+            Callback = function(v) S.gather.stealthUnderground = v end,
         })
         depMine:AddButton({
             Text = "Lock Current Pos as Anchor",
@@ -1885,6 +1948,9 @@ do
                     local pt = type(ClientCtx.getBestGatherToolTier) == "function" and ClientCtx.getBestGatherToolTier("Ore") or 0
                     local at = type(ClientCtx.getBestGatherToolTier) == "function" and ClientCtx.getBestGatherToolTier("Tree") or 0
                     ui.lblToolUpgrade:SetText(("Tools: Pick T%d · Axe T%d | %s"):format(pt, at, tostring(qs.toolUpgradeStatus or "Idle")))
+                end
+                if ui.lblKaitunStatus then
+                    ui.lblKaitunStatus:SetText(("Kaitun: %s | %s"):format(tostring(qs.kaitunPhase or "Idle"), tostring(qs.kaitunStatus or "Off")))
                 end
             end
 

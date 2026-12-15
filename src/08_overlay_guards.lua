@@ -1744,6 +1744,7 @@ do (function()
         end
     end))
 
+    local lastMiningProxHopAt = 0
     spawnLoop("SafetyGuard", function()
         if not isAliveEpoch() then return end
 
@@ -1753,23 +1754,46 @@ do (function()
             end
         end
 
-        if isLocalAlive() and (S.guard.playerGuard or S.guard.nearbyRetreat) then
+        local miningProxHop = (S.kaitun and S.kaitun.enabled and S.kaitun.proxHopEnabled and S.gather and S.gather.mineEnabled) == true
+
+        if isLocalAlive() and (S.guard.playerGuard or S.guard.nearbyRetreat or miningProxHop) then
             local hrp = getHRP()
             local myPos = hrp and hrp.Position
             if myPos then
                 local nearestPlrDist, nearestPlrName = math.huge, nil
+                local nearestMineDist, nearestMineName = math.huge, nil
+                local ignoreMineFriends = (S.kaitun == nil) or (S.kaitun.proxHopIgnoreFriends ~= false)
                 for _, plr in ipairs(Players:GetPlayers()) do
                     if plr ~= LocalPlayer and plr.Character then
-                        if not isPlayerFriendCached(plr) then
-                            local pPos = getModelPos(plr.Character)
-                            if pPos then
-                                local d = (pPos - myPos).Magnitude
-                                if d < nearestPlrDist then
-                                    nearestPlrDist = d
-                                    nearestPlrName = plr.Name
-                                end
+                        local pPos = getModelPos(plr.Character)
+                        if pPos then
+                            local d = (pPos - myPos).Magnitude
+                            local isFr = isPlayerFriendCached(plr)
+                            if not isFr and d < nearestPlrDist then
+                                nearestPlrDist = d
+                                nearestPlrName = plr.Name
+                            end
+                            if (not ignoreMineFriends or not isFr) and d < nearestMineDist then
+                                nearestMineDist = d
+                                nearestMineName = plr.Name
                             end
                         end
+                    end
+                end
+
+                if miningProxHop then
+                    local hopRange = math.clamp(tonumber(S.kaitun.proxHopRange) or 75, 50, 100)
+                    if nearestMineDist <= hopRange and (os.clock() - lastMiningProxHopAt) >= 8.0 then
+                        lastMiningProxHopAt = os.clock()
+                        if type(ClientCtx.clearCombatHold) == "function" then
+                            pcall(ClientCtx.clearCombatHold, true)
+                        end
+                        notify("Kaitun Mining", ("Player %s within %.0fm — hopping server..."):format(tostring(nearestMineName), nearestMineDist), 4)
+                        if type(ClientCtx.hopServer) == "function" then
+                            task.spawn(ClientCtx.hopServer, true)
+                        end
+                        task.wait(2.5)
+                        return
                     end
                 end
 

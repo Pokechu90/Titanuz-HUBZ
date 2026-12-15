@@ -2262,11 +2262,12 @@ do (function()
         task.wait(math.clamp(tonumber(S.farm.fastM1Rate) or 0.14, 0.05, 0.5))
     end)
 
-    -- Unified combat step helper shared by BOTH MobFarm (02) AND AutoStoryQuest (06)
+    -- Unified combat step helper shared by BOTH MobFarm (02), AutoStoryQuest (06), AND KaitunMining (06)
     local function stepCombatAgainst(target)
         local gatherCombat = S.gather and S.gather.enabled and CombatState.gatherCombatActive
         local bountyCombat = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
-        if not (isAnyFarmActive() or S.quests.autoStoryQuest or bountyCombat or gatherCombat) or CombatState.playerGuardPaused or CombatState.acAlertPaused
+        local kaitunCombat = S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil
+        if not (isAnyFarmActive() or S.quests.autoStoryQuest or bountyCombat or gatherCombat or kaitunCombat) or CombatState.playerGuardPaused or CombatState.acAlertPaused
             or (S.player.flyEnabled and not (ClientCtx.isGroundedMovement and ClientCtx.isGroundedMovement()))
             or CombatState.movement.blocked or ClientCtx.isMoveActive() then
             clearCombatHold()
@@ -2289,7 +2290,8 @@ do (function()
                 local arrived = ClientCtx.moveToCFrame(destCF, false, function()
                     local gActive = S.gather and S.gather.enabled and CombatState.gatherCombatActive
                     local bActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
-                    if not ((isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive) and not CombatState.playerGuardPaused and not CombatState.acAlertPaused
+                    local kActive = S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil
+                    if not ((isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive or kActive) and not CombatState.playerGuardPaused and not CombatState.acAlertPaused
                         and not CombatState.movement.blocked and isMobAlive(target)) then
                         return false
                     end
@@ -2362,8 +2364,9 @@ do (function()
             CombatState.approachActive = false
             local gActive = S.gather and S.gather.enabled and CombatState.gatherCombatActive
             local bActive = S.quests and S.quests.autoBossBounty and CombatState.activeBountyMob ~= nil
+            local kActive = S.kaitun and S.kaitun.enabled and CombatState.activeHuntMob ~= nil
             if not isAliveEpoch() or not isMobAlive(target) or CombatState.playerGuardPaused or CombatState.acAlertPaused or CombatState.movement.blocked
-                or not (isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive) then return false end
+                or not (isAnyFarmActive() or S.quests.autoStoryQuest or bActive or gActive or kActive) then return false end
             hrp = getHRP()
             destCF = computeFarmTargetCF(target)
             if not hrp or not destCF then return false end

@@ -744,14 +744,122 @@ end
         return false, "fire_failed"
     end
 
+    local lastFreshOnboardAt = 0
+    local function fireGuiBtn(btn)
+        if not btn then return false end
+        local fired = false
+        if type(firesignal) == "function" then
+            pcall(function() firesignal(btn.Activated); fired = true end)
+            if not fired then
+                pcall(function() firesignal(btn.MouseButton1Click); fired = true end)
+            end
+        end
+        return fired
+    end
+
+    function ClientCtx.tryAutoFinishFreshOnboarding()
+        if not isAliveEpoch() then return false, "unloaded" end
+        if not (S.kaitun and S.kaitun.enabled) then return false, "disabled" end
+        local now = os.clock()
+        if (now - lastFreshOnboardAt) < 1.8 then return false, "cooldown" end
+        local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then return false, "no_playergui" end
+
+        -- 1. Race Gacha / Character Customizer (KRaceCustomizer)
+        local raceGui = pg:FindFirstChild("KRaceCustomizer")
+        if raceGui and raceGui:IsA("ScreenGui") and raceGui.Enabled then
+            lastFreshOnboardAt = now
+            if ClientCtx.QuestsState then
+                ClientCtx.QuestsState.kaitunStatus = "Onboarding: Confirming Race..."
+            end
+            local addonIn = getAddonRemote("AddonInput")
+            if addonIn and addonIn:IsA("RemoteEvent") then
+                pcall(function() addonIn:FireServer("Race", "ensure") end)
+                task.wait(0.4)
+            end
+            local savedViaMod = false
+            pcall(function()
+                local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+                local eac = ps and ps:FindFirstChild("EldforgeAddonsClient")
+                local rcMod = eac and eac:FindFirstChild("RaceCustomizer")
+                if rcMod and rcMod:IsA("ModuleScript") then
+                    local rc = require(rcMod)
+                    if type(rc) == "table" and type(rc.Save) == "function" then
+                        rc.Save(true)
+                        savedViaMod = true
+                    end
+                end
+            end)
+            if not savedViaMod then
+                for _, d in ipairs(raceGui:GetDescendants()) do
+                    if d:IsA("TextButton") and d.Visible then
+                        local t = tostring(d.Text or ""):lower()
+                        if t:find("save", 1, true) or t:find("continue", 1, true) or t:find("confirm", 1, true) then
+                            if fireGuiBtn(d) then break end
+                        end
+                    end
+                end
+            end
+            notify("Kaitun Mining", "Confirmed race & appearance.", 2.5)
+            return true, "race_saved"
+        end
+
+        -- 2. Starter Class Picker (Warrior / Sword) if visible before Deploy
+        if not ClientCtx.isCharacterDeployed() then
+            local wantedClass = tostring((S.kaitun and S.kaitun.starterClass) or "Warrior"):lower()
+            for _, gui in ipairs(pg:GetChildren()) do
+                if gui:IsA("ScreenGui") and gui.Enabled then
+                    local gName = gui.Name:lower()
+                    if gName:find("class", 1, true) or gName:find("weapon", 1, true) or gName:find("starter", 1, true) then
+                        local pickedBtn, confirmBtn = nil, nil
+                        for _, d in ipairs(gui:GetDescendants()) do
+                            if (d:IsA("TextButton") or d:IsA("ImageButton")) and d.Visible then
+                                local txt = (d:IsA("TextButton") and tostring(d.Text or "") or tostring(d.Name or "")):lower()
+                                if not pickedBtn and (txt:find(wantedClass, 1, true) or txt:find("sword", 1, true)) then
+                                    pickedBtn = d
+                                elseif not confirmBtn and (txt:find("confirm", 1, true) or txt:find("select", 1, true) or txt:find("choose", 1, true) or txt:find("continue", 1, true)) then
+                                    confirmBtn = d
+                                end
+                            end
+                        end
+                        if pickedBtn then
+                            lastFreshOnboardAt = now
+                            if ClientCtx.QuestsState then
+                                ClientCtx.QuestsState.kaitunStatus = "Onboarding: Picking " .. tostring(S.kaitun.starterClass or "Warrior")
+                            end
+                            fireGuiBtn(pickedBtn)
+                            task.wait(0.25)
+                            if confirmBtn then fireGuiBtn(confirmBtn) end
+                            notify("Kaitun Mining", "Selected starter class: " .. tostring(S.kaitun.starterClass or "Warrior"), 2.5)
+                            return true, "class_picked"
+                        end
+                    end
+                end
+            end
+        end
+
+        return false, "none"
+    end
+
     local joinWebhookSent = false
     spawnLoop("AutoSlotWatcher", function()
-        if S.session and S.session.autoPickFaction then
+        local kaitunOn = (S.kaitun and S.kaitun.enabled == true)
+        if kaitunOn and not ClientCtx.isCharacterDeployed() then
+            local acted = ClientCtx.tryAutoFinishFreshOnboarding()
+            if acted then
+                task.wait(0.8)
+                return
+            end
+        end
+        if (S.session and S.session.autoPickFaction) or kaitunOn then
             local pickAttr = LocalPlayer:GetAttribute("FactionPickK1312bt") == true
             local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
             local pickGui = pg and pg:FindFirstChild("FactionPickK1312bt")
             if pickAttr or (pickGui and pickGui:IsA("ScreenGui") and pickGui.Enabled == true) then
-                ClientCtx.tryAutoPickFaction(false)
+                if kaitunOn and S.session then
+                    S.session.factionChoice = tostring(S.kaitun.defaultFaction or "Oath")
+                end
+                ClientCtx.tryAutoPickFaction(kaitunOn)
             end
         end
         if not joinWebhookSent and ClientCtx.isCharacterDeployed() then
@@ -776,8 +884,14 @@ end
             task.wait(1.0)
             return
         end
-        if S.session and S.session.autoPickSlot and not ClientCtx.isCharacterDeployed() then
-            ClientCtx.tryAutoPickSlot(false)
+        if ((S.session and S.session.autoPickSlot) or kaitunOn) and not ClientCtx.isCharacterDeployed() then
+            if kaitunOn and S.session then
+                S.session.autoDeploy = true
+                if tostring(S.session.slotChoice or "") == "" then
+                    S.session.slotChoice = "slot_1"
+                end
+            end
+            ClientCtx.tryAutoPickSlot(kaitunOn)
             task.wait(1.5)
             return
         end
