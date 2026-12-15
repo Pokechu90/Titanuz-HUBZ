@@ -369,6 +369,60 @@ do (function()
         return { "Auto (Easiest)" }
     end
 
+    local FREE_GUILD_ALLOWED_RANKS = { F = true, E = true }
+    local function isFreeGuildBlocked(rankStr, mobName, huntId)
+        if not ClientCtx.IsFreeEdition then return false, nil, nil end
+        local r = tostring(rankStr or ""):upper():gsub("^%s+", ""):gsub("%s+$", "")
+        if r ~= "" and r ~= "?" and not FREE_GUILD_ALLOWED_RANKS[r] then
+            return true, r, mobName
+        end
+        local hid = tostring(huntId or ""):upper()
+        local hPrefix = hid:match("^([A-Z])_")
+        if hPrefix and not FREE_GUILD_ALLOWED_RANKS[hPrefix] then
+            return true, hPrefix, mobName
+        end
+        local ml = tostring(mobName or ""):lower()
+        if ml:find("scorpion", 1, true) or ml:find("centipede", 1, true) or ml:find("greyhowl", 1, true) then
+            return true, (r ~= "" and r ~= "?") and r or "D", mobName
+        end
+        return false, nil, nil
+    end
+
+    local function disableFreeGuildHuntLimit(rankLabel, mobHint)
+        S.quests.autoGuildBoard = false
+        if ClientCtx.Combat then
+            ClientCtx.Combat.activeHuntMob = nil
+        end
+        QS.activeHuntText = "Free Limit (Rank D+ · Premium)"
+        if S.farm and S.farm.enabled and S.farm.mode == "Guild Hunt / Bounty" then
+            S.farm.enabled = false
+            local tf = ClientCtx.Toggles and ClientCtx.Toggles.FarmEnabled
+            if tf and tf.Value and type(tf.SetValue) == "function" then
+                pcall(function() tf:SetValue(false) end)
+            end
+        end
+        local tg = ClientCtx.Toggles and ClientCtx.Toggles.AutoGuildBoard
+        if tg and tg.Value and type(tg.SetValue) == "function" then
+            pcall(function() tg:SetValue(false) end)
+        end
+        if type(ClientCtx.cancelMove) == "function" then pcall(ClientCtx.cancelMove) end
+        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+        local rk = tostring(rankLabel or "D")
+        local suffix = (type(mobHint) == "string" and mobHint ~= "") and (" (" .. mobHint .. ")") or " (Scorpion / Viperstone)"
+        notify("Guild Hunt · Free Limit", ("Auto Guild Hunt versi Free dibatasi sampai Promosi ke-2 (Rank E -> D). Rank %s%s khusus Premium — fitur otomatis dimatikan."):format(rk, suffix), 7)
+    end
+
+    function ClientCtx.checkFreeGuildHuntLimit()
+        if not ClientCtx.IsFreeEdition then return false end
+        local curRank = tostring(LocalPlayer:GetAttribute("GuildRank") or QS.guildRank or "")
+        local blocked, rk, mobHint = isFreeGuildBlocked(curRank, ClientCtx.Combat and ClientCtx.Combat.activeHuntMob, nil)
+        if blocked then
+            disableFreeGuildHuntLimit(rk, mobHint)
+            return true
+        end
+        return false
+    end
+
     local lastHuntOptsSig = ""
     local function pollGuildBoard(forceAccept)
         local gbFn = getAddonRemote("GuildBoardFn")
@@ -381,6 +435,14 @@ do (function()
         QS.guildDone  = tonumber(st.Done) or 0
         QS.guildTotal = tonumber(st.Total) or 0
 
+        if ClientCtx.IsFreeEdition then
+            local blockedRank, rk = isFreeGuildBlocked(st.Rank or LocalPlayer:GetAttribute("GuildRank"), nil, nil)
+            if blockedRank then
+                disableFreeGuildHuntLimit(rk, "Scorpion / Viperstone")
+                return nil, st
+            end
+        end
+
         local hunts = type(st.Hunts) == "table" and st.Hunts or {}
         if type(ClientCtx.onGuildHuntOptions) == "function" then
             local opts = buildHuntOptionsFromList(hunts)
@@ -392,18 +454,23 @@ do (function()
         end
 
         if type(st.Promo) == "table" and S.quests.autoAcceptPromo then
+            local pmRaw = tostring(st.Promo.Mob or "")
+            local blockedPromo, rkP = isFreeGuildBlocked(st.Rank, pmRaw, nil)
+            if blockedPromo then
+                disableFreeGuildHuntLimit(rkP, pmRaw)
+                return nil, st
+            end
             if st.Promo.Status == "active" then
-                local pm = tostring(st.Promo.Mob or "")
-                ClientCtx.Combat.activeHuntMob = pm
-                QS.activeHuntText = "PROMO: " .. pm
-                return pm, st
+                ClientCtx.Combat.activeHuntMob = pmRaw
+                QS.activeHuntText = "PROMO: " .. pmRaw
+                return pmRaw, st
             elseif st.Promo.Status == "ready" then
                 local okP, resP = pcall(function() return gbFn:InvokeServer("AcceptPromo") end)
                 if okP and resP then
-                    notify("Guild Board", "Accepted Promotion Trial: " .. tostring(st.Promo.Mob), 4)
-                    ClientCtx.Combat.activeHuntMob = tostring(st.Promo.Mob or "")
-                    QS.activeHuntText = "PROMO: " .. tostring(st.Promo.Mob or "")
-                    return tostring(st.Promo.Mob or ""), st
+                    notify("Guild Board", "Accepted Promotion Trial: " .. pmRaw, 4)
+                    ClientCtx.Combat.activeHuntMob = pmRaw
+                    QS.activeHuntText = "PROMO: " .. pmRaw
+                    return pmRaw, st
                 end
             end
         end
@@ -411,6 +478,11 @@ do (function()
         for _, h in ipairs(hunts) do
             if type(h) == "table" and h.Status == "active" then
                 local hm = tostring(h.Mob or h.Target or "")
+                local blockedAct, rkA = isFreeGuildBlocked(st.Rank, hm, h.Id)
+                if blockedAct then
+                    disableFreeGuildHuntLimit(rkA, hm)
+                    return nil, st
+                end
                 ClientCtx.Combat.activeHuntMob = hm
                 QS.activeHuntText = ("%s (%d/%d)"):format(hm, tonumber(h.Progress) or 0, tonumber(h.Count) or 1)
                 return hm, st
@@ -474,6 +546,11 @@ do (function()
         end
 
         if bestHunt and bestHunt.Id then
+            local blockedBest, rkB = isFreeGuildBlocked(st.Rank, bestHunt.Mob or bestHunt.Id, bestHunt.Id)
+            if blockedBest then
+                disableFreeGuildHuntLimit(rkB, tostring(bestHunt.Mob or bestHunt.Id))
+                return nil, st
+            end
             local okA = pcall(function() return gbFn:InvokeServer("Accept", bestHunt.Id) end)
             if okA then
                 local hm = tostring(bestHunt.Mob or bestHunt.Id)
@@ -1806,6 +1883,10 @@ do (function()
 
     spawnLoop("StoryAndGuildLoop", function()
         local now = os.clock()
+        if ClientCtx.IsFreeEdition then
+            S.quests.autoStoryQuest = false
+            S.quests.autoBossBounty = false
+        end
 
         -- 1. Independent Guild Board / Boss Bounty toggles (if enabled directly)
         if S.quests.autoGuildBoard and not S.quests.autoStoryQuest and not isGuardPaused() then
@@ -1843,8 +1924,22 @@ do (function()
                     return
                 end
             end
+            -- Standalone Auto Guild Hunts: actively hunt the accepted guild board target even when Auto Farm is off
+            if S.quests.autoGuildBoard and not isGuardPaused() and not S.farm.enabled
+                and ClientCtx.Combat and ClientCtx.Combat.activeHuntMob and ClientCtx.Combat.activeHuntMob ~= "" then
+                if ClientCtx.IsFreeEdition and ClientCtx.checkFreeGuildHuntLimit() then
+                    task.wait(0.4)
+                    return
+                end
+                if isLocalAlive() then
+                    fightMobType(ClientCtx.Combat.activeHuntMob)
+                    task.wait(0.12)
+                    return
+                end
+            end
+            local guildHunting = (S.quests.autoGuildBoard and ClientCtx.Combat and ClientCtx.Combat.activeHuntMob ~= nil)
             local kaitunHunting = (S.kaitun and S.kaitun.enabled and ClientCtx.Combat and ClientCtx.Combat.activeHuntMob ~= nil)
-            if not S.farm.enabled and not kaitunHunting and type(ClientCtx.clearCombatHold) == "function" then
+            if not S.farm.enabled and not kaitunHunting and not guildHunting and type(ClientCtx.clearCombatHold) == "function" then
                 ClientCtx.clearCombatHold()
             end
             task.wait(0.4)
@@ -3439,6 +3534,11 @@ do (function()
     end
 
     spawnLoop("AutoGather", function()
+        if ClientCtx.IsFreeEdition then
+            S.gather.mineEnabled = false
+            S.gather.harvestEnabled = false
+            S.gather.autoUpgradeTools = false
+        end
         S.gather.enabled = (S.gather.mineEnabled == true) or (S.gather.chopEnabled == true) or (S.gather.harvestEnabled == true) or (S.gather.autoUpgradeTools == true)
         if not S.gather.enabled or isGuardPaused() then
             QS.gatherStatus = S.gather.enabled and "Paused" or "Idle"
@@ -4790,6 +4890,7 @@ do (function()
 
     -- Monitor loop: Rift status, inventory, families, Krampus Gate & Bosses
     spawnLoop("XmasRiftMonitor", function()
+        if ClientCtx.IsFreeEdition then task.wait(5); return end
         readXmasInventory()
         local inRift = isInSnowRift()
         XS.inRift = inRift
@@ -4959,6 +5060,7 @@ do (function()
     local lastMashAt = 0
     local activeMashGui = nil
     spawnLoop("XmasAutoEscape", function()
+        if ClientCtx.IsFreeEdition then task.wait(5); return end
         local xmas = S.xmas
         local wantEscape = xmas and (xmas.autoEscapeSpecials or xmas.autoCycle or xmas.autoRiftMobs or xmas.autoKrampus or xmas.autoCoalgrin)
         if not wantEscape then
@@ -5008,6 +5110,7 @@ do (function()
     local snowmanWakeLastAt = 0
 
     spawnLoop("XmasRiftRunner", function()
+        if ClientCtx.IsFreeEdition then task.wait(5); return end
         local xmas = S.xmas
         if not xmas then task.wait(0.5); return end
 
@@ -5678,6 +5781,11 @@ do (function()
     end
 
     spawnLoop("KaitunMining", function()
+        if ClientCtx.IsFreeEdition then
+            if S.kaitun then S.kaitun.enabled = false end
+            task.wait(5)
+            return
+        end
         local K = S.kaitun
         if not K or not K.enabled then
             if kaitunWasOn then

@@ -269,10 +269,10 @@ do
     for _, b in ipairs(ELD.BOSSES) do table.insert(bossNameList, b.name) end
 
     -- Flagship IconRail modules; section tabs remain available in both Top and Side layouts.
-    local catCombat   = Window:AddTab({ Name = "Combat", Icon = "swords", Description = "Combat controls & telemetry" })
-    local catWorld    = Window:AddTab({ Name = "World", Icon = "globe", Description = "Quests, gathering & travel" })
-    local catXmas     = Window:AddTab({ Name = "Christmas", Icon = "snowflake", Description = "Snow Rift, Krampus & Xmas Event" })
-    local catPlayer   = Window:AddTab({ Name = "Player", Icon = "user", Description = "Character, safety & visuals" })
+    local catCombat   = Window:AddTab({ Name = "Combat", Icon = "swords", Description = isFreeEdition and "Auto Farm Mob (Free)" or "Combat controls & telemetry" })
+    local catWorld    = Window:AddTab({ Name = "World", Icon = "globe", Description = isFreeEdition and "Guild Hunts (<= Promo 2), Auto Chop & Auto Fish" or "Quests, gathering & travel" })
+    local catXmas     = (not isFreeEdition) and Window:AddTab({ Name = "Christmas", Icon = "snowflake", Description = "Snow Rift, Krampus & Xmas Event" }) or nil
+    local catPlayer   = (not isFreeEdition) and Window:AddTab({ Name = "Player", Icon = "user", Description = "Character, safety & visuals" }) or nil
     local catSettings = Window:AddTab({ Name = "Settings", Icon = "settings", Description = "Interface, themes & saved profiles" })
 
     -- ========================================================================
@@ -298,9 +298,15 @@ do
         ClientCtx.Toggles.FarmEnabled = tgFarm
         tgFarm:AddKeyPicker("FarmKey", { Default = "None", Mode = "Toggle", Text = "Auto Farm", SyncToggleState = true })
 
+        local farmModes = isFreeEdition
+            and { "Nearest Mob", "Specific Mob", "Selected Zone", "Guild Hunt / Bounty" }
+            or  { "Nearest Mob", "Festive Mobs (Xmas)", "Specific Mob", "Selected Zone", "Bosses Only", "Guild Hunt / Bounty" }
+        if isFreeEdition and (S.farm.mode == "Bosses Only" or S.farm.mode == "Festive Mobs (Xmas)") then
+            S.farm.mode = "Nearest Mob"
+        end
         local ddFarmMode = gbLeft:AddDropdown("FarmMode", {
             Text = "Target Mode", Default = S.farm.mode,
-            Values = { "Nearest Mob", "Festive Mobs (Xmas)", "Specific Mob", "Selected Zone", "Bosses Only", "Guild Hunt / Bounty" },
+            Values = farmModes,
             Callback = function(v) S.farm.mode = v end,
         })
 
@@ -318,6 +324,7 @@ do
             Callback = function(v) S.farm.selectedZone = v end,
         })
 
+        if not isFreeEdition then
         local depBoss = gbLeft:AddDependencyBox()
         depBoss:SetupDependencies({ { ddFarmMode, "Bosses Only" } })
         bindMulti(depBoss, "FarmBossTargets", "Boss Filter", S.farm, "bossTargets", bossNameList, "Pick which bosses to farm (leave empty for all bosses). Priority 1-4 bosses are always included.", function()
@@ -365,6 +372,7 @@ do
             Tooltip = "Seconds to wait after boss dies before hopping so drops can be collected.",
             Callback = function(v) S.farm.bossAutoHopDelay = v end,
         })
+        end
 
         gbLeft:AddDropdown("FarmPosMode", {
             Text = "Position", Default = (S.farm.posMode == "Above") and "Below" or S.farm.posMode,
@@ -380,12 +388,20 @@ do
             Tooltip = "Standoff distance (Kiting enforces >= 16 st for bows; Long Shot uses 44+ st)",
             Callback = function(v) S.farm.dist = v end,
         })
-        bindFlags(gbLeft, "FarmOptions", "Farm Rules", S.farm, {
-            { "Prioritize Xmas mobs", "prioritizeXmasMobs" },
-            { "Boss route",           "bossRoute" },
-            { "Auto equip",           "autoEquip" },
-            { "Auto unleash spider",  "autoSpiderUnleash" },
-        }, "Prioritize festive Xmas mobs (falls back to regular mobs), cycle boss spawns, keep weapon equipped, and auto break free from spider webs")
+        if isFreeEdition then
+            bindFlags(gbLeft, "FarmOptions", "Farm Rules", S.farm, {
+                { "Auto equip",          "autoEquip" },
+                { "Auto unleash spider", "autoSpiderUnleash" },
+            }, "Keep weapon equipped and auto break free from spider webs")
+            gbLeft:AddLabel("Bosses Only, Boss Auto Hop & Festive Xmas — Premium Only", true)
+        else
+            bindFlags(gbLeft, "FarmOptions", "Farm Rules", S.farm, {
+                { "Prioritize Xmas mobs", "prioritizeXmasMobs" },
+                { "Boss route",           "bossRoute" },
+                { "Auto equip",           "autoEquip" },
+                { "Auto unleash spider",  "autoSpiderUnleash" },
+            }, "Prioritize festive Xmas mobs (falls back to regular mobs), cycle boss spawns, keep weapon equipped, and auto break free from spider webs")
+        end
         ui.lblFarmStatus = gbLeft:AddLabel("Target: Idle", true)
 
         bindFlags(gbRight, "FarmActions", "Skills & Attacks", S.farm, {
@@ -523,8 +539,9 @@ do
     end
 
     -- ========================================================================
-    -- 2. COMBAT -> PARRY
+    -- 2. COMBAT -> PARRY (PREMIUM ONLY)
     -- ========================================================================
+    if not isFreeEdition then
     do
         local tab    = catCombat:AddSubTab("Parry", "shield", "Auto parry, hitboxes & timing")
         local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Defense", IconName = "shield-check", Description = "Defensive assists & visualization" })
@@ -621,10 +638,12 @@ do
             notify("Parry Recorder", "Cleared recorded timings and calibrations.", 2.5)
         end })
     end
+    end
 
     -- ========================================================================
-    -- 3. COMBAT -> AIM
+    -- 3. COMBAT -> AIM (PREMIUM ONLY)
     -- ========================================================================
+    if not isFreeEdition then
     do
         local tab    = catCombat:AddSubTab("Aim", "crosshair", "Silent aim & camera lock")
         local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Aim Modes", IconName = "target", Description = "Targeting modes & camera assistance" })
@@ -693,15 +712,20 @@ do
             { "HP banner",  "showBanner" },
         })
     end
+    end
 
     -- ========================================================================
     -- 4. WORLD -> QUESTS
     -- ========================================================================
     do
-        local tab    = catWorld:AddSubTab("Quests", "scroll", "Story, side quests & guild board")
-        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Story & Side Quests", IconName = "scroll-text", Description = "Story progression & side quests" })
-        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Guild Board & Bounties", IconName = "clipboard-list", Description = "Guild hunts, promotion & bounties" })
+        local tab    = catWorld:AddSubTab("Quests", "scroll", isFreeEdition and "Guild Hunts (Free: up to 2nd Promotion)" or "Story, side quests & guild board")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Story & Side Quests", IconName = "scroll-text", Description = isFreeEdition and "Premium Only" or "Story progression & side quests" })
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = isFreeEdition and "Guild Board (Free)" or "Guild Board & Bounties", IconName = "clipboard-list", Description = isFreeEdition and "Guild hunts up to 2nd Promotion (Rank E -> D)" or "Guild hunts, promotion & bounties" })
 
+        if isFreeEdition then
+            gbLeft:AddLabel("Auto Story Quest & Side Quests — Premium Only", true)
+            gbLeft:AddLabel("Free Edition includes Auto Guild Hunts up to 2nd Promotion (Rank F -> E -> D). Rank D+ (Scorpion / Viperstone & above) requires Premium.", true)
+        else
         local tgQuest = gbLeft:AddToggle("AutoStoryQuest", {
             Text = "Auto Quest", Default = S.quests.autoStoryQuest,
             Tooltip = "Runs quest objectives, combat, and turn-ins automatically",
@@ -741,14 +765,22 @@ do
             Callback = function(v) selStoryOpt = v end,
         })
         gbLeft:AddButton({ Text = "Accept Selected", Func = function() task.spawn(ClientCtx.acceptSpecificStoryQuest, selStoryOpt) end })
+        end
 
         local tgGuildHunts = gbRight:AddToggle("AutoGuildBoard", {
             Text = "Auto Guild Hunts", Default = S.quests.autoGuildBoard,
-            Tooltip = "Automatically accepts and tracks guild board hunts & promotion trials",
+            Tooltip = isFreeEdition and "Free Edition: Rank F -> E (up to 2nd Promotion). Auto-disables at Rank D+ (Scorpion / Viperstone)." or "Automatically accepts and tracks guild board hunts & promotion trials",
             Callback = function(v)
                 S.quests.autoGuildBoard = v
+                if v and isFreeEdition and type(ClientCtx.checkFreeGuildHuntLimit) == "function" and ClientCtx.checkFreeGuildHuntLimit() then
+                    return
+                end
                 if v and type(ClientCtx.resetCombatMovement) == "function" then
                     ClientCtx.resetCombatMovement()
+                end
+                if not v and not S.farm.enabled and not S.quests.autoStoryQuest then
+                    ClientCtx.cancelMove()
+                    ClientCtx.clearCombatHold()
                 end
             end,
         })
@@ -793,6 +825,10 @@ do
             notify("Guild Board", ("Refreshed hunt list (%d %s)."):format(math.max(0, #fresh - 1), (#fresh - 1) == 1 and "target" or "targets"), 2.5)
         end })
 
+        if isFreeEdition then
+            gbRight:AddLabel("Free Limit: up to 2nd Promotion (Rank E -> D). Rank D+ / Scorpion is Premium Only.", true)
+            gbRight:AddLabel("Auto Boss Bounty — Premium Only", true)
+        else
         local tgBounty = gbRight:AddToggle("AutoBossBounty", {
             Text = "Auto Boss Bounty", Default = S.quests.autoBossBounty,
             Tooltip = "Automatically accepts, hunts, and claims Boss Bounties",
@@ -808,6 +844,7 @@ do
             end,
         })
         ClientCtx.Toggles.AutoBossBounty = tgBounty
+        end
         ui.lblQuestStatus = gbRight:AddLabel("Guild: ? | Hunt: None", true)
     end
 
@@ -825,11 +862,12 @@ do
             end
         end
 
-        local tab    = catWorld:AddSubTab("Gather & Fish", "pickaxe", "Mining, kaitun, woodcutting, herbs & fishing")
-        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Gathering", IconName = "gem", Description = "Resources, mining & woodcutting" })
-        local gbKaitun = tab:AddGroupbox({ Side = "Right", Name = "Kaitun Mining", IconName = "sparkles", Description = "1-click fresh alt -> Lv 30 Mithril Pickaxe -> Stealth Mine" })
-        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Fishing", IconName = "fish", Description = "Fishing options & crafting access" })
+        local tab    = catWorld:AddSubTab("Gather & Fish", "pickaxe", isFreeEdition and "Auto Chop & Auto Fish (Free)" or "Mining, kaitun, woodcutting, herbs & fishing")
+        local gbLeft = tab:AddGroupbox({ Side = "Left", Name = isFreeEdition and "Woodcutting (Auto Chop)" or "Gathering", IconName = "gem", Description = isFreeEdition and "Tree chopping (Mine, Harvest & Tool Upgrade are Premium Only)" or "Resources, mining & woodcutting" })
+        local gbKaitun = (not isFreeEdition) and tab:AddGroupbox({ Side = "Right", Name = "Kaitun Mining", IconName = "sparkles", Description = "1-click fresh alt -> Lv 30 Mithril Pickaxe -> Stealth Mine" }) or nil
+        local gbRight= tab:AddGroupbox({ Side = "Right", Name = "Fishing", IconName = "fish", Description = isFreeEdition and "Auto Fish (Free)" or "Fishing options & crafting access" })
 
+        if not isFreeEdition and gbKaitun then
         local tgKaitun = gbKaitun:AddToggle("KaitunMiningEnabled", {
             Text = "Enable Kaitun Mining", Default = S.kaitun.enabled,
             Tooltip = "Auto onboard (Oath/Sword) -> skip tutorial -> Lv 30 InstaKill Guild Hunt + Promo + Gear -> Mithril Pickaxe -> Stealth Glimmerdeep Mine",
@@ -886,7 +924,9 @@ do
             Text = "Auto-Equip Dropped Gear", Default = S.kaitun.autoEquipDrops,
             Callback = function(v) S.kaitun.autoEquipDrops = v end,
         })
+        end
 
+        if not isFreeEdition then
         local tgMine = gbLeft:AddToggle("MineEnabled", {
             Text = "Auto Mine", Default = S.gather.mineEnabled,
             Callback = function(v)
@@ -940,6 +980,7 @@ do
                 end
             end,
         })
+        end
 
         local tgChop = gbLeft:AddToggle("ChopEnabled", {
             Text = "Auto Chop", Default = S.gather.chopEnabled,
@@ -950,6 +991,9 @@ do
         depChop:SetupDependencies({ { tgChop, true } })
         bindMulti(depChop, "ChopTrees", "Tree Filter", S.gather, "treeTargets", { "Oak", "Pine", "Elderwood", "Ancient" }, "Empty = all trees")
 
+        if isFreeEdition then
+            gbLeft:AddLabel("Auto Mine, Auto Harvest, Tool Upgrade & Kaitun Mining — Premium Only", true)
+        else
         local tgHarv = gbLeft:AddToggle("HarvestEnabled", {
             Text = "Auto Harvest", Default = S.gather.harvestEnabled,
             Callback = function(v) S.gather.harvestEnabled = v; syncGatherToggle() end,
@@ -983,13 +1027,16 @@ do
             Callback = function(v) S.gather.upgradeToolScope = v end,
         })
         ui.lblToolUpgrade = gbLeft:AddLabel("Tools: Pick T0 · Axe T0 | Idle", true)
+        end
 
         gbLeft:AddDivider()
         gbLeft:AddSlider("GatherRange", {
             Text = "Scan Range", Default = S.gather.scanRange, Min = 200, Max = 3000, Rounding = 0, Suffix = " st",
             Callback = function(v) S.gather.scanRange = v end,
         })
-        gbLeft:AddButton({ Text = "Collect Ready Chests", Func = function() task.spawn(ClientCtx.collectAllReadyCoinChestsNow) end })
+        if not isFreeEdition then
+            gbLeft:AddButton({ Text = "Collect Ready Chests", Func = function() task.spawn(ClientCtx.collectAllReadyCoinChestsNow) end })
+        end
         ui.lblGatherStatus = gbLeft:AddLabel("Gather: Idle | Nodes: 0 | Chests: 0", true)
 
         local tgFish = gbRight:AddToggle("AutoFish", {
@@ -1007,6 +1054,7 @@ do
             Callback = function(v) S.fish.locationMode = v end,
         })
         ui.lblFishStats = gbRight:AddLabel("Fish: Idle | Catches: 0", true)
+        if not isFreeEdition then
         gbRight:AddDivider()
         gbRight:AddButton({
             Text = "Open Craft HUD (Remote)",
@@ -1017,11 +1065,13 @@ do
             Tooltip = "Toggle native Smelting UI from anywhere (view ores/bars; smelting requires furnace range)",
             Func = function() ClientCtx.openSmeltHud() end,
         })
+        end
     end
 
     -- ========================================================================
-    -- 6. WORLD -> TRAVEL
+    -- 6. WORLD -> TRAVEL (PREMIUM ONLY)
     -- ========================================================================
+    if not isFreeEdition then
     do
         local tab    = catWorld:AddSubTab("Travel", "compass", "Safe travel, servers & codes")
         local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Safe Travel", IconName = "map-pin", Description = "Destinations via safe glide transit" })
@@ -1162,10 +1212,12 @@ do
         gbRight:AddInput("CodeInput", { Text = "Promo Code", Default = "RELEASE", Placeholder = "Enter code...", Finished = false, Callback = function(v) customCode = v end })
         gbRight:AddButton({ Text = "Redeem Code",      Func = function() ClientCtx.redeemCode(customCode) end }):AddButton({ Text = "Redeem All Known", Func = function() task.spawn(ClientCtx.redeemAllKnownCodes) end })
     end
+    end
 
     -- ========================================================================
-    -- 7. PLAYER -> CHARACTER
+    -- 7-9B. PLAYER (CHARACTER / SAFETY / VISUALS) & CHRISTMAS (PREMIUM ONLY)
     -- ========================================================================
+    if not isFreeEdition then
     do
         local tab    = catPlayer:AddSubTab("Character", "user", "Movement, progression & survival")
         local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Movement & Transit", IconName = "footprints", Description = "Safe glide transit & movement" })
@@ -1578,6 +1630,7 @@ do
             end,
         })
     end
+    end
 
     -- ========================================================================
     -- 10. SETTINGS -> GENERAL / THEMES & CONFIGS
@@ -1627,6 +1680,9 @@ do
         ui.lblAccount = gbAccount:AddLabel("Level: ? | Class: ? | Weapon: None", true)
         ui.lblStats   = gbAccount:AddLabel("Race: ? | SP: 0 | Ping: 0ms", true)
         gbAccount:AddLabel(("Engine: %s · UI: BeverlyLIB"):format(tostring(ClientCtx.Edition or "Premium")), true)
+        if isFreeEdition then
+            gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2)", true)
+        end
         gbAccount:AddButton({ Text = "Unload Hub", Risky = true, Tooltip = "Confirm before unloading the UI and session resources", Func = function()
             Window:AddDialog("Fluffy_UnloadHub", {
                 Title = "Unload Hub?",
@@ -1724,7 +1780,11 @@ do
                         end
                         content = HttpService:JSONEncode(migrateCompactConfig(decoded))
                     end
-                    return originalLoadJSON(self, content)
+                    local okLoad, errLoad = originalLoadJSON(self, content)
+                    if isFreeEdition and type(ClientCtx.enforceFreeEditionLimits) == "function" then
+                        ClientCtx.enforceFreeEditionLimits()
+                    end
+                    return okLoad, errLoad
                 end
             end
             SaveManager:SetFolder("Fluffy/Eldforge")
@@ -1750,6 +1810,9 @@ do
                 end
             end
             if not ClientCtx.SkipUIAutoload then SaveManager:LoadAutoloadConfig() end
+            if isFreeEdition and type(ClientCtx.enforceFreeEditionLimits) == "function" then
+                ClientCtx.enforceFreeEditionLimits()
+            end
         end)
         if not okConfig then
             warn("[Eldforge UI Config] " .. tostring(configError))
@@ -1794,6 +1857,9 @@ do
         if not isAliveEpoch() then return end
 
         -- Safety guard must remain active even while the menu is minimized.
+        if isFreeEdition and type(ClientCtx.enforceFreeEditionLimits) == "function" then
+            ClientCtx.enforceFreeEditionLimits()
+        end
         local cs = ClientCtx.Combat
         if cs and cs.movement and cs.movement.blocked then
             for _, id in ipairs({ "FarmEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "FastM1" }) do
@@ -1849,31 +1915,45 @@ do
             local wCatTxt = (cs and cs.currentWeaponCat) and (" [" .. tostring(cs.currentWeaponCat) .. "]") or ""
             local guardTxt = (cs and cs.playerGuardPaused) and " [PAUSED: PLAYER]" or ""
             local movementTxt = (cs and cs.movement and cs.movement.blocked) and " [PAUSED: CORRECTION]" or ""
-            ui.lblFarmStatus:SetText(("Target: %s%s%s%s"):format(targetTxt, wCatTxt, guardTxt, movementTxt))
+            if ui.lblFarmStatus then
+                ui.lblFarmStatus:SetText(("Target: %s%s%s%s"):format(targetTxt, wCatTxt, guardTxt, movementTxt))
+            end
             if ui.lblInstaKillStatus and ClientCtx.InstaKill then ui.lblInstaKillStatus:SetText("IK: " .. ClientCtx.InstaKill.status) end
 
-            ui.lblRecorder:SetText(("%s | Events: %d | Sets: %d"):format(S.parry.recording and "Recording" or "Idle", #PE.records, PE.learnedCount))
-            ui.lblParryStats:SetText(("DB: %d · Blk %d (%d perf) · Ddg %d (%d perf)")
-                :format(PE.verifiedDbCount or PE.catalogCount, PE.totalBlocks, PE.perfectBlocks, PE.totalDodges, PE.perfectDodges))
+            if ui.lblRecorder then
+                ui.lblRecorder:SetText(("%s | Events: %d | Sets: %d"):format(S.parry.recording and "Recording" or "Idle", #PE.records, PE.learnedCount))
+            end
+            if ui.lblParryStats then
+                ui.lblParryStats:SetText(("DB: %d · Blk %d (%d perf) · Ddg %d (%d perf)")
+                    :format(PE.verifiedDbCount or PE.catalogCount, PE.totalBlocks, PE.perfectBlocks, PE.totalDodges, PE.perfectDodges))
+            end
 
             local ls = ClientCtx.LockState
-            if (S.lockon.enabled or S.lockon.silentAim) and ls then
-                local prefix = S.lockon.silentAim and (S.lockon.enabled and "Lock+Silent" or "Silent") or "Locked"
-                if ls.target then
-                    ui.lblLockStatus:SetText(("%s: %s · %dm (%d%% HP)"):format(prefix, tostring(ls.targetName or "?"), tonumber(ls.dist) or 0, tonumber(ls.hpPct) or 0))
+            if ui.lblLockStatus then
+                if (S.lockon.enabled or S.lockon.silentAim) and ls then
+                    local prefix = S.lockon.silentAim and (S.lockon.enabled and "Lock+Silent" or "Silent") or "Locked"
+                    if ls.target then
+                        ui.lblLockStatus:SetText(("%s: %s · %dm (%d%% HP)"):format(prefix, tostring(ls.targetName or "?"), tonumber(ls.dist) or 0, tonumber(ls.hpPct) or 0))
+                    else
+                        ui.lblLockStatus:SetText(prefix .. ": Scanning...")
+                    end
                 else
-                    ui.lblLockStatus:SetText(prefix .. ": Scanning...")
+                    ui.lblLockStatus:SetText("Aim: Idle")
                 end
-            else
-                ui.lblLockStatus:SetText("Aim: Idle")
             end
 
             local qs = ClientCtx.QuestsState
             if qs then
-                ui.lblStoryStatus:SetText(("Quest: %s (%s) · %d/%d"):format(qs.storyQuestName, qs.storyObjText, qs.storyDoneCount, qs.storyTotalCount))
-                ui.lblQuestStatus:SetText(("Rank %s (%d/%d) | Hunt: %s | Bounty: %s"):format(qs.guildRank, qs.guildDone, qs.guildTotal, qs.activeHuntText, qs.bountyText))
-                local trapSuffix = ((tonumber(qs.honeypotsSkipped) or 0) > 0) and (" | Traps: " .. tostring(qs.honeypotsSkipped)) or ""
-                ui.lblGatherStatus:SetText(("Gather: %s | Nodes: %d | Chests: %d%s"):format(tostring(qs.gatherStatus or "Idle"), tonumber(qs.nodesGathered) or 0, tonumber(qs.chestsLooted) or 0, trapSuffix))
+                if ui.lblStoryStatus then
+                    ui.lblStoryStatus:SetText(("Quest: %s (%s) · %d/%d"):format(qs.storyQuestName, qs.storyObjText, qs.storyDoneCount, qs.storyTotalCount))
+                end
+                if ui.lblQuestStatus then
+                    ui.lblQuestStatus:SetText(("Rank %s (%d/%d) | Hunt: %s | Bounty: %s"):format(qs.guildRank, qs.guildDone, qs.guildTotal, qs.activeHuntText, qs.bountyText))
+                end
+                if ui.lblGatherStatus then
+                    local trapSuffix = ((tonumber(qs.honeypotsSkipped) or 0) > 0) and (" | Traps: " .. tostring(qs.honeypotsSkipped)) or ""
+                    ui.lblGatherStatus:SetText(("Gather: %s | Nodes: %d | Chests: %d%s"):format(tostring(qs.gatherStatus or "Idle"), tonumber(qs.nodesGathered) or 0, tonumber(qs.chestsLooted) or 0, trapSuffix))
+                end
                 if ui.lblToolUpgrade then
                     local pt = type(ClientCtx.getBestGatherToolTier) == "function" and ClientCtx.getBestGatherToolTier("Ore") or 0
                     local at = type(ClientCtx.getBestGatherToolTier) == "function" and ClientCtx.getBestGatherToolTier("Tree") or 0
@@ -1885,7 +1965,7 @@ do
             end
 
             local fs = ClientCtx.FishState
-            if fs then
+            if fs and ui.lblFishStats then
                 ui.lblFishStats:SetText(("Fish: %s | Catches: %d | Last: %s"):format(fs.status, fs.catches, fs.lastFishName))
             end
 
