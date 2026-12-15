@@ -1,5 +1,5 @@
 -- ============================================================================
--- FLUFFY — 08 CHARACTER STATE, RUNTIME GUARDS & OVERLAY
+-- TITANUS — 08 CHARACTER STATE, RUNTIME GUARDS & OVERLAY
 -- ============================================================================
 do (function()
     local S              = ClientCtx.S
@@ -1854,7 +1854,7 @@ do (function()
         sg.IgnoreGuiInset = true
         sg.DisplayOrder = 100
         sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        pcall(function() sg:SetAttribute("FluffyOwner", "Eldforge") end)
+        pcall(function() sg:SetAttribute("TitanusOwner", "Eldforge") end)
         sg.Parent = parent
         espGui = sg
         return sg

@@ -1,5 +1,5 @@
 -- ============================================================================
--- FLUFFY — 09 SESSION, WEBHOOK, RADAR HUD & CLEANUP
+-- TITANUS — 09 SESSION, WEBHOOK, RADAR HUD & CLEANUP
 -- ============================================================================
 do
     local S              = ClientCtx.S
@@ -47,7 +47,7 @@ do
 
         opts = (type(opts) == "table") and opts or {}
         local embed = {
-            author = { name = "Fluffy · Eldforge" },
+            author = { name = "Titanus · Eldforge" },
             title  = tostring(title or "Notification"),
             color  = tonumber(colorDec) or 0x7C83FD,
             footer = {
@@ -66,7 +66,7 @@ do
         end
 
         local bodyTbl = {
-            username = "Fluffy",
+            username = "Titanus",
             embeds   = { embed },
         }
         local contentStr, allowedMentions = resolveWebhookMention(opts.ping == true)
@@ -309,10 +309,10 @@ do
 if not game:IsLoaded() then game.Loaded:Wait() end
 task.wait(1.5)
 local nonce = tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
-local url = "https://raw.githubusercontent.com/bevankeren/eldforge/refs/heads/main/%s?cache=" .. nonce
+local url = "https://raw.githubusercontent.com/Pokechu90/Titanuz-HUBZ/refs/heads/main/%s?cache=" .. nonce
 local ok, src = pcall(function() return game:HttpGet(url) end)
 if ok and type(src) == "string" and #src > 0 then
-    local fn = loadstring(src, "@Fluffy/%s")
+    local fn = loadstring(src, "@Titanus/%s")
     if fn then fn() end
 end
 ]]):format(file, file)
@@ -327,7 +327,7 @@ end
         return ok
     end
 
-    local VISITED_JOBS_FILE = "FluffyHub/visited_jobs.json"
+    local VISITED_JOBS_FILE = "TitanusHub/visited_jobs.json"
     local VISITED_JOB_TTL = 720 -- 12 minutes
     local function loadVisitedJobs()
         local map = {}
@@ -350,8 +350,8 @@ end
     local function recordVisitedJob(jobId)
         if type(jobId) ~= "string" or jobId == "" then return end
         if type(writefile) ~= "function" then return end
-        if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder("FluffyHub") then
-            pcall(makefolder, "FluffyHub")
+        if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder("TitanusHub") then
+            pcall(makefolder, "TitanusHub")
         end
         local map = loadVisitedJobs()
         map[jobId] = os.time()
@@ -1043,7 +1043,7 @@ end
         sg.IgnoreGuiInset = true
         sg.DisplayOrder = 40
         sg.Enabled = (S.esp.radarHud == true)
-        sg:SetAttribute("FluffyOwner", "Eldforge")
+        sg:SetAttribute("TitanusOwner", "Eldforge")
         sg.Parent = parent
 
         local frame = Instance.new("Frame")

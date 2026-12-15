@@ -1,8 +1,8 @@
 -- ============================================================================
--- FLUFFY — 01 CORE STATE, LOADER, THEMES, GLIDE ENGINE & DATA
+-- TITANUS — 01 CORE STATE, LOADER, THEMES, GLIDE ENGINE & DATA
 -- ============================================================================
 if not ((tostring(game.GameId) == "9256885673") or (tostring(game.PlaceId) == "102667004801396")) then
-    warn(("[Fluffy Eldforge] Unexpected GameId/PlaceId (%s / %s); proceeding cautiously."):format(tostring(game.GameId), tostring(game.PlaceId)))
+    warn(("[Titanus Eldforge] Unexpected GameId/PlaceId (%s / %s); proceeding cautiously."):format(tostring(game.GameId), tostring(game.PlaceId)))
 end
 
 -- Remove the previous standalone experiment before loading the new full hub.
@@ -161,10 +161,10 @@ do
                 if names[ch.Name] then
                     pcall(function() ch:Destroy() end)
                 elseif ch:IsA("ScreenGui") and (
-                    ch:GetAttribute("FluffyOwner") == "Eldforge"
+                    ch:GetAttribute("TitanusOwner") == "Eldforge"
                     or ch:GetAttribute("ClientSuiteOwner") == "Eldforge"
                     or ch:GetAttribute("BeverlyHubOwner") == "Eldforge"
-                    or ch:GetAttribute("FluffyHubOwner") == "Eldforge"
+                    or ch:GetAttribute("TitanusHubOwner") == "Eldforge"
                     or ch.Name == "BeverlyLib"
                     or ch.Name == "Obsidian"
                     or ch.Name == "ObsidianOverlay"
@@ -214,9 +214,9 @@ do
             libSrc = pinSrc
         end
     end
-    assert(libSrc, "[Fluffy Eldforge] Failed to load UI Library.lua")
+    assert(libSrc, "[Titanus Eldforge] Failed to load UI Library.lua")
     Library = loadstring(libSrc)()
-    assert(type(Library) == "table", "[Fluffy Eldforge] UI Library returned invalid table")
+    assert(type(Library) == "table", "[Titanus Eldforge] UI Library returned invalid table")
 
     local function loadAddon(path)
         local src = safeFetchCode(LIB_REPO .. path .. "?v=" .. LIB_REV, "ClientUI/" .. path)
@@ -224,17 +224,17 @@ do
             src = safeFetchCode(LIB_PIN .. path, nil)
         end
         if not src then
-            warn("[Fluffy Eldforge] Failed to load optional addon " .. path)
+            warn("[Titanus Eldforge] Failed to load optional addon " .. path)
             return nil
         end
         local chunk, compileError = loadstring(src)
         if not chunk then
-            warn("[Fluffy Eldforge] Invalid addon " .. path .. ": " .. tostring(compileError))
+            warn("[Titanus Eldforge] Invalid addon " .. path .. ": " .. tostring(compileError))
             return nil
         end
         local okAddon, mod = pcall(chunk)
         if not okAddon or type(mod) ~= "table" then
-            warn("[Fluffy Eldforge] Failed to initialize addon " .. path .. ": " .. tostring(mod))
+            warn("[Titanus Eldforge] Failed to initialize addon " .. path .. ": " .. tostring(mod))
             return nil
         end
         return mod
@@ -776,7 +776,7 @@ end
 local function notify(title, text, dur)
     pcall(function()
         Library:Notify({
-            Title = tostring(title or "Fluffy"),
+            Title = tostring(title or "Titanus"),
             Description = tostring(text or ""),
             Time = tonumber(dur) or 3.5,
         })
@@ -2971,7 +2971,7 @@ ClientCtx.moveToXZ       = moveToXZ
 ClientCtx.triggerPrompt  = triggerPrompt
 
 -- ============================================================================
--- FLUFFY — 02 ACTION LOOP, TARGETING & SKILLS
+-- TITANUS — 02 ACTION LOOP, TARGETING & SKILLS
 -- ============================================================================
 do (function()
     local S              = ClientCtx.S
@@ -6679,7 +6679,7 @@ do (function()
 	ClientCtx.PE = PE
 	S._parryEngine = PE
 	local MAX_LOGS = 200
-	local CAL_PATH = "Fluffy/eldforge/parry_cal_v2.json"
+	local CAL_PATH = "Titanus/eldforge/parry_cal_v2.json"
 	local function shortName(model)
 		if type(model) == "string" then
 			return model
@@ -6851,14 +6851,14 @@ do (function()
 			return false, "writefile unavailable"
 		end
 		local json = PE.exportLogsJSON()
-		local fname = "Fluffy/eldforge/parry_log_latest.json"
+		local fname = "Titanus/eldforge/parry_log_latest.json"
 		local ok, err = pcall(function()
 			if type(makefolder) == "function" and type(isfolder) == "function" then
-				if not isfolder("Fluffy") then
-					makefolder("Fluffy")
+				if not isfolder("Titanus") then
+					makefolder("Titanus")
 				end
-				if not isfolder("Fluffy/eldforge") then
-					makefolder("Fluffy/eldforge")
+				if not isfolder("Titanus/eldforge") then
+					makefolder("Titanus/eldforge")
 				end
 			end
 			writefile(fname, json)
@@ -8538,11 +8538,11 @@ do (function()
 	end
 	local function folder()
 		if type(makefolder) == "function" and type(isfolder) == "function" then
-			if not isfolder("Fluffy") then
-				makefolder("Fluffy")
+			if not isfolder("Titanus") then
+				makefolder("Titanus")
 			end
-			if not isfolder("Fluffy/eldforge") then
-				makefolder("Fluffy/eldforge")
+			if not isfolder("Titanus/eldforge") then
+				makefolder("Titanus/eldforge")
 			end
 		end
 	end
@@ -12040,7 +12040,7 @@ do (function()
 		sg.IgnoreGuiInset = true
 		sg.DisplayOrder = 45
 		sg.Enabled = (S.parry.logHud == true)
-		sg:SetAttribute("FluffyOwner", "Eldforge")
+		sg:SetAttribute("TitanusOwner", "Eldforge")
 		sg.Parent = parent
 
 		local frame = Instance.new("Frame")
@@ -12225,7 +12225,7 @@ do (function()
 end)() end
 
 -- ============================================================================
--- FLUFFY — 05 TARGET TRACKING & PROGRESSION
+-- TITANUS — 05 TARGET TRACKING & PROGRESSION
 -- ============================================================================
 do
     local S              = ClientCtx.S
@@ -12279,7 +12279,7 @@ do
         sg.IgnoreGuiInset = true
         sg.DisplayOrder = 105
         sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        pcall(function() sg:SetAttribute("FluffyOwner", "Eldforge") end)
+        pcall(function() sg:SetAttribute("TitanusOwner", "Eldforge") end)
         sg.Parent = parent
         lockOverlayGui = sg
 
@@ -12340,7 +12340,7 @@ do
         sg.Name = "ClientLockBanner"
         sg.ResetOnSpawn = false
         sg.Enabled = false
-        sg:SetAttribute("FluffyOwner", "Eldforge")
+        sg:SetAttribute("TitanusOwner", "Eldforge")
         sg.Parent = parent
 
         local f = Instance.new("Frame")
@@ -13040,7 +13040,7 @@ do
 end
 
 -- ============================================================================
--- FLUFFY — 06 TASK RUNNER, BOARDS & GATHERING
+-- TITANUS — 06 TASK RUNNER, BOARDS & GATHERING
 -- ============================================================================
 do (function()
     local S                  = ClientCtx.S
@@ -17215,7 +17215,7 @@ do (function()
         if not gateEspGui or not gateEspGui.Parent or gateEspGui.Adornee ~= adornee then
             clearGateEsp()
             local bg = Instance.new("BillboardGui")
-            bg.Name = "FluffyKrampusGateESP"
+            bg.Name = "TitanusKrampusGateESP"
             bg.AlwaysOnTop = true
             bg.Size = UDim2.fromOffset(180, 44)
             bg.StudsOffset = Vector3.new(0, 6, 0)
@@ -18971,7 +18971,7 @@ do (function()
 end)() end
 
 -- ============================================================================
--- FLUFFY — 07 WORLD TASKS & NAVIGATION
+-- TITANUS — 07 WORLD TASKS & NAVIGATION
 -- ============================================================================
 do
     local S              = ClientCtx.S
@@ -19322,7 +19322,7 @@ do
 end
 
 -- ============================================================================
--- FLUFFY — 08 CHARACTER STATE, RUNTIME GUARDS & OVERLAY
+-- TITANUS — 08 CHARACTER STATE, RUNTIME GUARDS & OVERLAY
 -- ============================================================================
 do (function()
     local S              = ClientCtx.S
@@ -21177,7 +21177,7 @@ do (function()
         sg.IgnoreGuiInset = true
         sg.DisplayOrder = 100
         sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        pcall(function() sg:SetAttribute("FluffyOwner", "Eldforge") end)
+        pcall(function() sg:SetAttribute("TitanusOwner", "Eldforge") end)
         sg.Parent = parent
         espGui = sg
         return sg
@@ -21579,7 +21579,7 @@ do (function()
 end)() end
 
 -- ============================================================================
--- FLUFFY — 09 SESSION, WEBHOOK, RADAR HUD & CLEANUP
+-- TITANUS — 09 SESSION, WEBHOOK, RADAR HUD & CLEANUP
 -- ============================================================================
 do
     local S              = ClientCtx.S
@@ -21627,7 +21627,7 @@ do
 
         opts = (type(opts) == "table") and opts or {}
         local embed = {
-            author = { name = "Fluffy · Eldforge" },
+            author = { name = "Titanus · Eldforge" },
             title  = tostring(title or "Notification"),
             color  = tonumber(colorDec) or 0x7C83FD,
             footer = {
@@ -21646,7 +21646,7 @@ do
         end
 
         local bodyTbl = {
-            username = "Fluffy",
+            username = "Titanus",
             embeds   = { embed },
         }
         local contentStr, allowedMentions = resolveWebhookMention(opts.ping == true)
@@ -21889,10 +21889,10 @@ do
 if not game:IsLoaded() then game.Loaded:Wait() end
 task.wait(1.5)
 local nonce = tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
-local url = "https://raw.githubusercontent.com/bevankeren/eldforge/refs/heads/main/%s?cache=" .. nonce
+local url = "https://raw.githubusercontent.com/Pokechu90/Titanuz-HUBZ/refs/heads/main/%s?cache=" .. nonce
 local ok, src = pcall(function() return game:HttpGet(url) end)
 if ok and type(src) == "string" and #src > 0 then
-    local fn = loadstring(src, "@Fluffy/%s")
+    local fn = loadstring(src, "@Titanus/%s")
     if fn then fn() end
 end
 ]]):format(file, file)
@@ -21907,7 +21907,7 @@ end
         return ok
     end
 
-    local VISITED_JOBS_FILE = "FluffyHub/visited_jobs.json"
+    local VISITED_JOBS_FILE = "TitanusHub/visited_jobs.json"
     local VISITED_JOB_TTL = 720 -- 12 minutes
     local function loadVisitedJobs()
         local map = {}
@@ -21930,8 +21930,8 @@ end
     local function recordVisitedJob(jobId)
         if type(jobId) ~= "string" or jobId == "" then return end
         if type(writefile) ~= "function" then return end
-        if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder("FluffyHub") then
-            pcall(makefolder, "FluffyHub")
+        if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder("TitanusHub") then
+            pcall(makefolder, "TitanusHub")
         end
         local map = loadVisitedJobs()
         map[jobId] = os.time()
@@ -22623,7 +22623,7 @@ end
         sg.IgnoreGuiInset = true
         sg.DisplayOrder = 40
         sg.Enabled = (S.esp.radarHud == true)
-        sg:SetAttribute("FluffyOwner", "Eldforge")
+        sg:SetAttribute("TitanusOwner", "Eldforge")
         sg.Parent = parent
 
         local frame = Instance.new("Frame")
@@ -22978,11 +22978,11 @@ end
     end)
 end
 
--- User-approved 256px UI copy; the original PNG remains in assets/fluffy-logo.png.
+-- User-approved 256px UI copy; the original PNG remains in assets/titanus-logo.png.
 do
     local branding = {
-        asset = "assets/fluffy-logo-ui.png",
-        url = "https://raw.githubusercontent.com/bevankeren/eldforge/refs/heads/main/assets/fluffy-logo-ui.png",
+        asset = "assets/titanus-logo-ui.png",
+        url = "https://raw.githubusercontent.com/Pokechu90/Titanuz-HUBZ/refs/heads/main/assets/titanus-logo-ui.png",
         cache = "ClientBrandLogo-a15c144f340e.png",
         sha256 = "a15c144f340eba24df14393d3f1140db87ff19bd993e118a5974f3134a3d6e6d",
         bytes = 49117,
@@ -23079,7 +23079,7 @@ do
                 object:SetAttribute("ClientBrandLogo", true)
                 branding.headerImage, branding.mountState, branding.state = object, "MOUNTED", object.IsLoaded and "READY" or "LOADING"
                 return
-            elseif not holder and object:IsA("TextLabel") and object.Text == "Fluffy" then
+            elseif not holder and object:IsA("TextLabel") and object.Text == "Titanus" then
                 local parent = object.Parent
                 for _ = 1, 4 do
                     if not parent then break end
@@ -23118,7 +23118,7 @@ do
 end
 
 -- ============================================================================
--- FLUFFY — 10 UI BUILDER (OBSIDIAN-PLATINUM MODULES & LEGACY CONFIG COMPATIBILITY)
+-- TITANUS — 10 UI BUILDER (OBSIDIAN-PLATINUM MODULES & LEGACY CONFIG COMPATIBILITY)
 -- ============================================================================
 do
     _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
@@ -23157,7 +23157,7 @@ do
 
     local brandLogo = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
     local Window = Library:CreateWindow({
-        Title                  = "Fluffy",
+        Title                  = "Titanus",
         Icon                   = brandLogo,
         IconSize               = brandLogo and UDim2.fromOffset(22, 22) or nil,
         Version                = isFreeEdition and "Eldforge Free" or "Eldforge",
@@ -23173,7 +23173,7 @@ do
         GlobalSearch           = true,
         Badge                  = editionBadge,
         Footer                 = "",
-        FooterLeft             = isFreeEdition and "Fluffy · Eldforge Free" or "Fluffy · Eldforge",
+        FooterLeft             = isFreeEdition and "Titanus · Eldforge Free" or "Titanus · Eldforge",
         FooterRight            = editionBadge,
         Size                   = UDim2.fromOffset(900, 520),
         SideTabsWidth          = 180,
@@ -23206,10 +23206,10 @@ do
     end
 
     if Library.ScreenGui then
-        pcall(function() Library.ScreenGui:SetAttribute("FluffyOwner", "Eldforge") end)
+        pcall(function() Library.ScreenGui:SetAttribute("TitanusOwner", "Eldforge") end)
     end
     if Library.OverlayScreenGui then
-        pcall(function() Library.OverlayScreenGui:SetAttribute("FluffyOwner", "Eldforge") end)
+        pcall(function() Library.OverlayScreenGui:SetAttribute("TitanusOwner", "Eldforge") end)
     end
     Window:SetScriptStatus("Idle", "Eldforge")
 
@@ -24256,7 +24256,7 @@ do
         })
         depAutoRec:AddToggle("AutoReexec", {
             Text = "Auto Re-execute Hub", Default = S.session.autoReexec,
-            Tooltip = "Queues Fluffy via queue_on_teleport (enable Config Autoload to resume farming)",
+            Tooltip = "Queues Titanus via queue_on_teleport (enable Config Autoload to resume farming)",
             Callback = function(v) S.session.autoReexec = v end,
         })
 
@@ -24801,9 +24801,9 @@ do
             gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Parry · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2) · Speed 25 st/s", true)
         end
         gbAccount:AddButton({ Text = "Unload Hub", Risky = true, Tooltip = "Confirm before unloading the UI and session resources", Func = function()
-            Window:AddDialog("Fluffy_UnloadHub", {
+            Window:AddDialog("Titanus_UnloadHub", {
                 Title = "Unload Hub?",
-                Description = "Stop this Fluffy session and clean up its connections, hooks and overlays? Saved profiles are kept.",
+                Description = "Stop this Titanus session and clean up its connections, hooks and overlays? Saved profiles are kept.",
                 FooterButtons = {
                     { Id = "Cancel", Title = "Cancel", Variant = "Secondary", Order = 1 },
                     { Id = "Unload", Title = "Unload", Variant = "Destructive", Order = 2, Callback = function() ClientCtx.Unload() end },
@@ -24816,7 +24816,7 @@ do
     if ThemeManager then
         local requestedLegacyTheme = S.ui.theme
         ThemeManager:SetLibrary(Library)
-        ThemeManager:SetFolder("Fluffy")
+        ThemeManager:SetFolder("Titanus")
         local themeBox = ThemeManager:ApplyToTab(tabCfg, "palette")
         local legacyThemeAliases = {
             ["Obsidian Rose"] = "Jester", ["Nordic Slate"] = "Nord",
@@ -24904,7 +24904,7 @@ do
                     return okLoad, errLoad
                 end
             end
-            SaveManager:SetFolder("Fluffy/Eldforge")
+            SaveManager:SetFolder("Titanus/Eldforge")
             local configBox = SaveManager:BuildConfigSection(tabCfg, "folder-cog")
             if configBox and type(configBox.Elements) == "table" then
                 for _, element in ipairs(configBox.Elements) do
@@ -25119,7 +25119,7 @@ do
         task.wait(0.6)
     end)
 
-    notify("Fluffy", ("Eldforge %s ready. Press RightShift to toggle the menu."):format(editionBadge), 4)
+    notify("Titanus", ("Eldforge %s ready. Press RightShift to toggle the menu."):format(editionBadge), 4)
     end, debug.traceback)
     if not okUI then
         _G.__ClientUIErr = tostring(errUI)

@@ -1,5 +1,5 @@
 -- ============================================================================
--- FLUFFY — 10 UI BUILDER (OBSIDIAN-PLATINUM MODULES & LEGACY CONFIG COMPATIBILITY)
+-- TITANUS — 10 UI BUILDER (OBSIDIAN-PLATINUM MODULES & LEGACY CONFIG COMPATIBILITY)
 -- ============================================================================
 do
     _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
@@ -38,7 +38,7 @@ do
 
     local brandLogo = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
     local Window = Library:CreateWindow({
-        Title                  = "Fluffy",
+        Title                  = "Titanus",
         Icon                   = brandLogo,
         IconSize               = brandLogo and UDim2.fromOffset(22, 22) or nil,
         Version                = isFreeEdition and "Eldforge Free" or "Eldforge",
@@ -54,7 +54,7 @@ do
         GlobalSearch           = true,
         Badge                  = editionBadge,
         Footer                 = "",
-        FooterLeft             = isFreeEdition and "Fluffy · Eldforge Free" or "Fluffy · Eldforge",
+        FooterLeft             = isFreeEdition and "Titanus · Eldforge Free" or "Titanus · Eldforge",
         FooterRight            = editionBadge,
         Size                   = UDim2.fromOffset(900, 520),
         SideTabsWidth          = 180,
@@ -87,10 +87,10 @@ do
     end
 
     if Library.ScreenGui then
-        pcall(function() Library.ScreenGui:SetAttribute("FluffyOwner", "Eldforge") end)
+        pcall(function() Library.ScreenGui:SetAttribute("TitanusOwner", "Eldforge") end)
     end
     if Library.OverlayScreenGui then
-        pcall(function() Library.OverlayScreenGui:SetAttribute("FluffyOwner", "Eldforge") end)
+        pcall(function() Library.OverlayScreenGui:SetAttribute("TitanusOwner", "Eldforge") end)
     end
     Window:SetScriptStatus("Idle", "Eldforge")
 
@@ -1137,7 +1137,7 @@ do
         })
         depAutoRec:AddToggle("AutoReexec", {
             Text = "Auto Re-execute Hub", Default = S.session.autoReexec,
-            Tooltip = "Queues Fluffy via queue_on_teleport (enable Config Autoload to resume farming)",
+            Tooltip = "Queues Titanus via queue_on_teleport (enable Config Autoload to resume farming)",
             Callback = function(v) S.session.autoReexec = v end,
         })
 
@@ -1682,9 +1682,9 @@ do
             gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Parry · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2) · Speed 25 st/s", true)
         end
         gbAccount:AddButton({ Text = "Unload Hub", Risky = true, Tooltip = "Confirm before unloading the UI and session resources", Func = function()
-            Window:AddDialog("Fluffy_UnloadHub", {
+            Window:AddDialog("Titanus_UnloadHub", {
                 Title = "Unload Hub?",
-                Description = "Stop this Fluffy session and clean up its connections, hooks and overlays? Saved profiles are kept.",
+                Description = "Stop this Titanus session and clean up its connections, hooks and overlays? Saved profiles are kept.",
                 FooterButtons = {
                     { Id = "Cancel", Title = "Cancel", Variant = "Secondary", Order = 1 },
                     { Id = "Unload", Title = "Unload", Variant = "Destructive", Order = 2, Callback = function() ClientCtx.Unload() end },
@@ -1697,7 +1697,7 @@ do
     if ThemeManager then
         local requestedLegacyTheme = S.ui.theme
         ThemeManager:SetLibrary(Library)
-        ThemeManager:SetFolder("Fluffy")
+        ThemeManager:SetFolder("Titanus")
         local themeBox = ThemeManager:ApplyToTab(tabCfg, "palette")
         local legacyThemeAliases = {
             ["Obsidian Rose"] = "Jester", ["Nordic Slate"] = "Nord",
@@ -1785,7 +1785,7 @@ do
                     return okLoad, errLoad
                 end
             end
-            SaveManager:SetFolder("Fluffy/Eldforge")
+            SaveManager:SetFolder("Titanus/Eldforge")
             local configBox = SaveManager:BuildConfigSection(tabCfg, "folder-cog")
             if configBox and type(configBox.Elements) == "table" then
                 for _, element in ipairs(configBox.Elements) do
@@ -2000,7 +2000,7 @@ do
         task.wait(0.6)
     end)
 
-    notify("Fluffy", ("Eldforge %s ready. Press RightShift to toggle the menu."):format(editionBadge), 4)
+    notify("Titanus", ("Eldforge %s ready. Press RightShift to toggle the menu."):format(editionBadge), 4)
     end, debug.traceback)
     if not okUI then
         _G.__ClientUIErr = tostring(errUI)

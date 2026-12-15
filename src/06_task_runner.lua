@@ -1,5 +1,5 @@
 -- ============================================================================
--- FLUFFY — 06 TASK RUNNER, BOARDS & GATHERING
+-- TITANUS — 06 TASK RUNNER, BOARDS & GATHERING
 -- ============================================================================
 do (function()
     local S                  = ClientCtx.S
@@ -4174,7 +4174,7 @@ do (function()
         if not gateEspGui or not gateEspGui.Parent or gateEspGui.Adornee ~= adornee then
             clearGateEsp()
             local bg = Instance.new("BillboardGui")
-            bg.Name = "FluffyKrampusGateESP"
+            bg.Name = "TitanusKrampusGateESP"
             bg.AlwaysOnTop = true
             bg.Size = UDim2.fromOffset(180, 44)
             bg.StudsOffset = Vector3.new(0, 6, 0)

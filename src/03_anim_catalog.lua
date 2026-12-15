@@ -49,7 +49,7 @@ do (function()
 	ClientCtx.PE = PE
 	S._parryEngine = PE
 	local MAX_LOGS = 200
-	local CAL_PATH = "Fluffy/eldforge/parry_cal_v2.json"
+	local CAL_PATH = "Titanus/eldforge/parry_cal_v2.json"
 	local function shortName(model)
 		if type(model) == "string" then
 			return model
@@ -221,14 +221,14 @@ do (function()
 			return false, "writefile unavailable"
 		end
 		local json = PE.exportLogsJSON()
-		local fname = "Fluffy/eldforge/parry_log_latest.json"
+		local fname = "Titanus/eldforge/parry_log_latest.json"
 		local ok, err = pcall(function()
 			if type(makefolder) == "function" and type(isfolder) == "function" then
-				if not isfolder("Fluffy") then
-					makefolder("Fluffy")
+				if not isfolder("Titanus") then
+					makefolder("Titanus")
 				end
-				if not isfolder("Fluffy/eldforge") then
-					makefolder("Fluffy/eldforge")
+				if not isfolder("Titanus/eldforge") then
+					makefolder("Titanus/eldforge")
 				end
 			end
 			writefile(fname, json)
@@ -1908,11 +1908,11 @@ do (function()
 	end
 	local function folder()
 		if type(makefolder) == "function" and type(isfolder) == "function" then
-			if not isfolder("Fluffy") then
-				makefolder("Fluffy")
+			if not isfolder("Titanus") then
+				makefolder("Titanus")
 			end
-			if not isfolder("Fluffy/eldforge") then
-				makefolder("Fluffy/eldforge")
+			if not isfolder("Titanus/eldforge") then
+				makefolder("Titanus/eldforge")
 			end
 		end
 	end

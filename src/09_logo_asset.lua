@@ -1,8 +1,8 @@
--- User-approved 256px UI copy; the original PNG remains in assets/fluffy-logo.png.
+-- User-approved 256px UI copy; the original PNG remains in assets/titanus-logo.png.
 do
     local branding = {
-        asset = "assets/fluffy-logo-ui.png",
-        url = "https://raw.githubusercontent.com/bevankeren/eldforge/refs/heads/main/assets/fluffy-logo-ui.png",
+        asset = "assets/titanus-logo-ui.png",
+        url = "https://raw.githubusercontent.com/Pokechu90/Titanuz-HUBZ/refs/heads/main/assets/titanus-logo-ui.png",
         cache = "ClientBrandLogo-a15c144f340e.png",
         sha256 = "a15c144f340eba24df14393d3f1140db87ff19bd993e118a5974f3134a3d6e6d",
         bytes = 49117,
@@ -99,7 +99,7 @@ do
                 object:SetAttribute("ClientBrandLogo", true)
                 branding.headerImage, branding.mountState, branding.state = object, "MOUNTED", object.IsLoaded and "READY" or "LOADING"
                 return
-            elseif not holder and object:IsA("TextLabel") and object.Text == "Fluffy" then
+            elseif not holder and object:IsA("TextLabel") and object.Text == "Titanus" then
                 local parent = object.Parent
                 for _ = 1, 4 do
                     if not parent then break end

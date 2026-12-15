@@ -1,4 +1,4 @@
-# Fluffy (eldforge)
+# Titanus Hub (eldforge)
 
 Modular Luau client utility and UI overlay bundled into `main.lua`.
 

@@ -1,8 +1,8 @@
 -- ============================================================================
--- FLUFFY — 01 CORE STATE, LOADER, THEMES, GLIDE ENGINE & DATA
+-- TITANUS — 01 CORE STATE, LOADER, THEMES, GLIDE ENGINE & DATA
 -- ============================================================================
 if not ((tostring(game.GameId) == "9256885673") or (tostring(game.PlaceId) == "102667004801396")) then
-    warn(("[Fluffy Eldforge] Unexpected GameId/PlaceId (%s / %s); proceeding cautiously."):format(tostring(game.GameId), tostring(game.PlaceId)))
+    warn(("[Titanus Eldforge] Unexpected GameId/PlaceId (%s / %s); proceeding cautiously."):format(tostring(game.GameId), tostring(game.PlaceId)))
 end
 
 -- Remove the previous standalone experiment before loading the new full hub.
@@ -161,10 +161,10 @@ do
                 if names[ch.Name] then
                     pcall(function() ch:Destroy() end)
                 elseif ch:IsA("ScreenGui") and (
-                    ch:GetAttribute("FluffyOwner") == "Eldforge"
+                    ch:GetAttribute("TitanusOwner") == "Eldforge"
                     or ch:GetAttribute("ClientSuiteOwner") == "Eldforge"
                     or ch:GetAttribute("BeverlyHubOwner") == "Eldforge"
-                    or ch:GetAttribute("FluffyHubOwner") == "Eldforge"
+                    or ch:GetAttribute("TitanusHubOwner") == "Eldforge"
                     or ch.Name == "BeverlyLib"
                     or ch.Name == "Obsidian"
                     or ch.Name == "ObsidianOverlay"
@@ -214,9 +214,9 @@ do
             libSrc = pinSrc
         end
     end
-    assert(libSrc, "[Fluffy Eldforge] Failed to load UI Library.lua")
+    assert(libSrc, "[Titanus Eldforge] Failed to load UI Library.lua")
     Library = loadstring(libSrc)()
-    assert(type(Library) == "table", "[Fluffy Eldforge] UI Library returned invalid table")
+    assert(type(Library) == "table", "[Titanus Eldforge] UI Library returned invalid table")
 
     local function loadAddon(path)
         local src = safeFetchCode(LIB_REPO .. path .. "?v=" .. LIB_REV, "ClientUI/" .. path)
@@ -224,17 +224,17 @@ do
             src = safeFetchCode(LIB_PIN .. path, nil)
         end
         if not src then
-            warn("[Fluffy Eldforge] Failed to load optional addon " .. path)
+            warn("[Titanus Eldforge] Failed to load optional addon " .. path)
             return nil
         end
         local chunk, compileError = loadstring(src)
         if not chunk then
-            warn("[Fluffy Eldforge] Invalid addon " .. path .. ": " .. tostring(compileError))
+            warn("[Titanus Eldforge] Invalid addon " .. path .. ": " .. tostring(compileError))
             return nil
         end
         local okAddon, mod = pcall(chunk)
         if not okAddon or type(mod) ~= "table" then
-            warn("[Fluffy Eldforge] Failed to initialize addon " .. path .. ": " .. tostring(mod))
+            warn("[Titanus Eldforge] Failed to initialize addon " .. path .. ": " .. tostring(mod))
             return nil
         end
         return mod
@@ -776,7 +776,7 @@ end
 local function notify(title, text, dur)
     pcall(function()
         Library:Notify({
-            Title = tostring(title or "Fluffy"),
+            Title = tostring(title or "Titanus"),
             Description = tostring(text or ""),
             Time = tonumber(dur) or 3.5,
         })

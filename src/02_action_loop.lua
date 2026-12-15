@@ -1,5 +1,5 @@
 -- ============================================================================
--- FLUFFY — 02 ACTION LOOP, TARGETING & SKILLS
+-- TITANUS — 02 ACTION LOOP, TARGETING & SKILLS
 -- ============================================================================
 do (function()
     local S              = ClientCtx.S

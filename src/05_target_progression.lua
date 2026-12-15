@@ -1,5 +1,5 @@
 -- ============================================================================
--- FLUFFY — 05 TARGET TRACKING & PROGRESSION
+-- TITANUS — 05 TARGET TRACKING & PROGRESSION
 -- ============================================================================
 do
     local S              = ClientCtx.S
@@ -53,7 +53,7 @@ do
         sg.IgnoreGuiInset = true
         sg.DisplayOrder = 105
         sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        pcall(function() sg:SetAttribute("FluffyOwner", "Eldforge") end)
+        pcall(function() sg:SetAttribute("TitanusOwner", "Eldforge") end)
         sg.Parent = parent
         lockOverlayGui = sg
 
@@ -114,7 +114,7 @@ do
         sg.Name = "ClientLockBanner"
         sg.ResetOnSpawn = false
         sg.Enabled = false
-        sg:SetAttribute("FluffyOwner", "Eldforge")
+        sg:SetAttribute("TitanusOwner", "Eldforge")
         sg.Parent = parent
 
         local f = Instance.new("Frame")

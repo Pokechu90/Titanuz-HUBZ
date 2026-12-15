@@ -316,6 +316,6 @@ if (-not $Quiet) {
     $TotalLines = ($Bundle -split "`n").Count
     $Kb = [Math]::Round($Bundle.Length / 1024.0, 1)
     $FreeKb = [Math]::Round($FreeBundle.Length / 1024.0, 1)
-    Write-Host "[Fluffy] Built main.lua (Premium): $TotalLines lines ($Kb KB) & main_free.lua (Free): $FreeKb KB | Block check: OK"
-    Write-Host "[Fluffy] UI metrics: $TabCount tabs | $ToggleCount toggles | $BindMultiCount multi-binds | $DepBoxCount dependency boxes"
+    Write-Host "[Titanus] Built main.lua (Premium): $TotalLines lines ($Kb KB) & main_free.lua (Free): $FreeKb KB | Block check: OK"
+    Write-Host "[Titanus] UI metrics: $TabCount tabs | $ToggleCount toggles | $BindMultiCount multi-binds | $DepBoxCount dependency boxes"
 }
