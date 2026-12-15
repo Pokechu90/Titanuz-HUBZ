@@ -4915,6 +4915,11 @@ do (function()
         end
 
         kaitunWasOn = true
+        -- Keep AFK survivability & combat basics active while Kaitun runs on fresh/alt accounts
+        S.player.autoRespawn = true
+        S.player.antiAfk = true
+        S.farm.autoAttack = true
+        S.farm.autoEquip = true
         if isGuardPaused() then
             QS.kaitunStatus = "Paused (Safety Guard)"
             task.wait(0.5)
@@ -4940,6 +4945,7 @@ do (function()
                 QS.kaitunPhase = "Mithril Pickaxe"
                 QS.kaitunStatus = ("Crafting Pickaxe (Tier %d -> 4): %s"):format(pickTier, tostring(QS.toolUpgradeStatus or ""))
                 S.gather.mineEnabled = false
+                S.gather.stealthUnderground = false
                 S.gather.upgradeToolScope = "Pickaxe Only"
                 S.gather.autoUpgradeTools = true
                 task.wait(0.6)
@@ -4954,6 +4960,7 @@ do (function()
 
             QS.kaitunPhase = "Stealth Mining"
             S.gather.autoUpgradeTools = false
+            S.gather.ores = true
             S.gather.mineArea = tostring(K.mineArea or "Glimmerdeep Cavern")
             S.gather.stealthUnderground = (K.stealthUnderground ~= false)
             S.gather.stealthDepth = math.clamp(tonumber(K.stealthDepth) or 14, 8, 28)

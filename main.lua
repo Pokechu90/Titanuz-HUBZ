@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.4",
+    Version       = "2.5",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.4",
+    version = "2.5",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -17702,6 +17702,11 @@ do (function()
         end
 
         kaitunWasOn = true
+        -- Keep AFK survivability & combat basics active while Kaitun runs on fresh/alt accounts
+        S.player.autoRespawn = true
+        S.player.antiAfk = true
+        S.farm.autoAttack = true
+        S.farm.autoEquip = true
         if isGuardPaused() then
             QS.kaitunStatus = "Paused (Safety Guard)"
             task.wait(0.5)
@@ -17727,6 +17732,7 @@ do (function()
                 QS.kaitunPhase = "Mithril Pickaxe"
                 QS.kaitunStatus = ("Crafting Pickaxe (Tier %d -> 4): %s"):format(pickTier, tostring(QS.toolUpgradeStatus or ""))
                 S.gather.mineEnabled = false
+                S.gather.stealthUnderground = false
                 S.gather.upgradeToolScope = "Pickaxe Only"
                 S.gather.autoUpgradeTools = true
                 task.wait(0.6)
@@ -17741,6 +17747,7 @@ do (function()
 
             QS.kaitunPhase = "Stealth Mining"
             S.gather.autoUpgradeTools = false
+            S.gather.ores = true
             S.gather.mineArea = tostring(K.mineArea or "Glimmerdeep Cavern")
             S.gather.stealthUnderground = (K.stealthUnderground ~= false)
             S.gather.stealthDepth = math.clamp(tonumber(K.stealthDepth) or 14, 8, 28)
@@ -23847,7 +23854,7 @@ do
 
         pcall(function()
             local active = false
-            for _, id in ipairs({ "FarmEnabled", "FastM1", "AutoInstaKill", "ParryEnabled", "ParryVisualizer", "ParryRecording", "SilentAimEnabled", "LockEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "MineEnabled", "ChopEnabled", "HarvestEnabled", "AutoFish", "XmasAutoCycle", "XmasAutoFarmKeys", "XmasAutoEnterRift", "XmasAutoWarmup", "XmasRiftMobs", "XmasSnowCotton", "XmasAutoCape", "XmasAutoCapsules", "FlyEnabled", "WsEnabled", "JhEnabled", "Noclip", "AutoHealItem", "AutoStats", "AutoRespawn", "TpDeath", "EspEnabled", "RadarHud", "BossNotifier", "FovEnabled" }) do
+            for _, id in ipairs({ "FarmEnabled", "FastM1", "AutoInstaKill", "ParryEnabled", "ParryVisualizer", "ParryRecording", "SilentAimEnabled", "LockEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "KaitunMiningEnabled", "MineEnabled", "ChopEnabled", "HarvestEnabled", "AutoFish", "XmasAutoCycle", "XmasAutoFarmKeys", "XmasAutoEnterRift", "XmasAutoWarmup", "XmasRiftMobs", "XmasSnowCotton", "XmasAutoCape", "XmasAutoCapsules", "FlyEnabled", "WsEnabled", "JhEnabled", "Noclip", "AutoHealItem", "AutoStats", "AutoRespawn", "TpDeath", "EspEnabled", "RadarHud", "BossNotifier", "FovEnabled" }) do
                 local toggle = Library.Toggles[id]
                 if toggle and toggle.Value then active = true; break end
             end
