@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.6",
+    Version       = "2.7",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.6",
+    version = "2.7",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -17224,8 +17224,11 @@ do (function()
             if hum and hum.Health <= 0 then return end
             local mt = tostring(m:GetAttribute("MobType") or m.Name)
             local ml = mt:lower()
-            if ml:find("krampus", 1, true) then krampusLive = true end
-            if ml:find("coalgrin", 1, true) then coalgrinLive = true end
+            local isIntroProp = ml:find("intro", 1, true) ~= nil
+            if hum and not isIntroProp then
+                if ml:find("krampus", 1, true) then krampusLive = true end
+                if ml:find("coalgrin", 1, true) then coalgrinLive = true end
+            end
             local fam = XMAS_FAMILIES[mt]
             if fam and not famSet[fam] then
                 famSet[fam] = true
@@ -17466,7 +17469,22 @@ do (function()
                     moveToCFrame(CFrame.new(wakePos.X, wakePos.Y + 4, wakePos.Z), false, function()
                         return isAliveEpoch() and xmas.autoCoalgrin and not isGuardPaused()
                     end)
-                    task.wait(1.2)
+                    local wt = os.clock()
+                    while isAliveEpoch() and xmas.autoCoalgrin and not isGuardPaused() and (os.clock() - wt) < 5.0 do
+                        XS.status = "Waiting Coalgrin wake..."
+                        local mfW = Workspace:FindFirstChild("Mobs")
+                        local spawned = false
+                        if mfW then
+                            for _, m in ipairs(mfW:GetChildren()) do
+                                if m:IsA("Model") and m.Name:lower():find("coalgrin", 1, true) and m:FindFirstChildOfClass("Humanoid") then
+                                    spawned = true
+                                    break
+                                end
+                            end
+                        end
+                        if spawned then break end
+                        task.wait(0.3)
+                    end
                     XS.busy = false
                     return
                 end
