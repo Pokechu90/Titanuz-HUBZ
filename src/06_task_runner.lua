@@ -3830,12 +3830,14 @@ do (function()
         krampusBossAlive = false,
         coalgrinAlive    = false,
         keysCount        = 0,
+        snowmanKeyCount  = 0,
         candyCount       = 0,
         cottonCount      = 0,
         peltCount        = 0,
         wickCount        = 0,
         hasWarmCape      = false,
         wearingWarmCape  = false,
+        capeInstId       = nil,
         status           = "Idle",
         warmupsDone      = 0,
         escapesDone      = 0,
@@ -3879,8 +3881,12 @@ do (function()
         return nil
     end
 
+    local function isInBossRoom(pos)
+        return pos ~= nil and pos.Z > 15000 and pos.Y > 400
+    end
+
     local function readXmasInventory()
-        local keys, candy, cotton, pelt, wick = 0, 0, 0, 0, 0
+        local keys, snowKeys, candy, cotton, pelt, wick = 0, 0, 0, 0, 0, 0
         local hasCape, capeInstId = false, nil
         local gd = ReplicatedStorage:FindFirstChild("GameData")
         local pd = gd and gd:FindFirstChild("PlayerData")
@@ -3894,6 +3900,7 @@ do (function()
                     local qV = ch:FindFirstChild("quantity")
                     local q = (qV and (qV:IsA("NumberValue") or qV:IsA("IntValue"))) and tonumber(qV.Value) or 1
                     if u == "xmas_rift_key" then keys = keys + q
+                    elseif u == "xmas_snowman_key" then snowKeys = snowKeys + q
                     elseif u == "xmas_candy" then candy = candy + q
                     elseif u == "herb_snow_cotton" then cotton = cotton + q
                     elseif u == "frost_pelt" then pelt = pelt + q
@@ -3908,10 +3915,28 @@ do (function()
         end
         local eqCape = tostring(LocalPlayer:GetAttribute("EqCape") or "")
         local wearing = (eqCape == "white_fur_cape" or eqCape == "krampus_chained_cloak")
-        XS.keysCount, XS.candyCount = keys, candy
+        XS.keysCount, XS.snowmanKeyCount, XS.candyCount = keys, snowKeys, candy
         XS.cottonCount, XS.peltCount, XS.wickCount = cotton, pelt, wick
-        XS.hasWarmCape, XS.wearingWarmCape = hasCape, wearing
+        XS.hasWarmCape, XS.wearingWarmCape, XS.capeInstId = hasCape, wearing, capeInstId
         return keys, candy, cotton, pelt, wick, hasCape, wearing, capeInstId
+    end
+
+    local function findFrozenDoor()
+        local live = Workspace:FindFirstChild("XmasSnowRiftLiveK0712zw") or Workspace
+        for _, d in ipairs(live:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.Enabled then
+                local obj = tostring(d.ObjectText or ""):lower()
+                local act = tostring(d.ActionText or ""):lower()
+                local pName = d.Parent and d.Parent.Name:lower() or ""
+                if obj:find("frozen door", 1, true) or pName == "dimensionpane" then
+                    local p = getObjPos(d.Parent)
+                    if p and p.Z > 15000 then
+                        return d, p, act
+                    end
+                end
+            end
+        end
+        return nil, nil, ""
     end
 
     local function findNearestWarmSource(fromPos)
@@ -4116,18 +4141,14 @@ do (function()
         local ok = moveToCFrame(CFrame.new(pos.X, pos.Y + 3, pos.Z), false, function() return isAliveEpoch() and not isGuardPaused() end)
         task.wait(0.2)
         if ok and pp and pp.Parent and pp.Enabled then
-            pcall(fireproximityprompt, pp)
-            task.wait(math.min((pp.HoldDuration or 0.5) + 0.3, 2.0))
-            if pp.Parent and pp.Enabled then
-                pcall(fireproximityprompt, pp, 0)
-                task.wait(0.35)
-            end
+            triggerPrompt(pp, math.min(math.max(tonumber(pp.HoldDuration) or 0.5, 0.25), 2.2))
+            task.wait(0.35)
         end
         local entered = false
         local t0 = os.clock()
-        while (os.clock() - t0) < 3.0 do
+        while (os.clock() - t0) < 3.5 do
             local hrpNow = getHRP()
-            if beforePos and hrpNow and (hrpNow.Position - beforePos).Magnitude > 120 then
+            if beforePos and hrpNow and ((hrpNow.Position - beforePos).Magnitude > 120 or isInBossRoom(hrpNow.Position)) then
                 entered = true
                 XS.krampusEntered = XS.krampusEntered + 1
                 break
@@ -4160,9 +4181,29 @@ do (function()
         end
         lastOpenRiftAt = os.clock()
         XS.busy = true
-        XS.status = "Opening Snow Rift..."
+        XS.status = "Surfacing for Rift portal..."
         syncMainFarm(false)
-        task.wait(0.25)
+        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold, true) end
+        -- Ensure queue_on_teleport is armed before Rift teleport so Full Auto resumes inside Rift
+        if type(ClientCtx.queueReexecOnTeleport) == "function" then
+            pcall(ClientCtx.queueReexecOnTeleport, true)
+        end
+        -- Surface to open ground if currently underground (Below hover / stealth) or in a cave so "Open" never blocks
+        local hrpO = getHRP()
+        if hrpO then
+            local p = hrpO.Position
+            if p.Y < -90 or (type(isInMossrootGrottoPos) == "function" and isInMossrootGrottoPos(p)) then
+                local gyH = findGroundY(1780, 200, 120)
+                moveToCFrame(CFrame.new(1780, gyH + 4, 200), false, function() return isAliveEpoch() and not isGuardPaused() end, true)
+            else
+                local gyHere = findGroundY(p.X, p.Z, p.Y + 80)
+                if p.Y < (gyHere - 1.5) then
+                    moveToCFrame(CFrame.new(p.X, gyHere + 4, p.Z), false, function() return isAliveEpoch() and not isGuardPaused() end, true)
+                end
+            end
+        end
+        task.wait(0.3)
+        XS.status = "Opening Snow Rift..."
         pcall(function() riftRem:FireServer("Open") end)
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         local gui = pg and pg:FindFirstChild("XmasRiftK0712zt")
@@ -4174,15 +4215,32 @@ do (function()
             task.wait(0.2)
         end
         if not opened then
+            -- Fallback: glide to Hearthvale open plaza and retry once
+            local gyH = findGroundY(1780, 200, 120)
+            moveToCFrame(CFrame.new(1780, gyH + 4, 200), false, function() return isAliveEpoch() and not isGuardPaused() end, true)
+            task.wait(0.3)
+            pcall(function() riftRem:FireServer("Open") end)
+            local t1 = os.clock()
+            while (os.clock() - t1) < 3.5 do
+                if grp and grp.Visible then opened = true; break end
+                task.wait(0.2)
+            end
+        end
+        if not opened then
             XS.busy = false
-            XS.status = "Portal blocked (move to open ground)"
-            notify("Christmas", "Couldn't open portal here. Try open ground.", 3.5)
+            XS.status = "Portal blocked (retrying...)"
+            notify("Christmas", "Couldn't open portal here. Retrying shortly.", 3.5)
             return false
         end
         task.wait(0.35)
         XS.status = "Starting Snow Rift..."
         pcall(function() riftRem:FireServer("Start") end)
-        task.wait(1.5)
+        task.wait(3.5)
+        if not isInSnowRift() and grp and grp.Visible then
+            -- Retry Start once if teleport didn't fire
+            pcall(function() riftRem:FireServer("Start") end)
+            task.wait(1.5)
+        end
         XS.busy = false
         return true
     end
@@ -4290,11 +4348,19 @@ do (function()
     end
 
     function ClientCtx.leaveSnowRift()
+        if type(ClientCtx.queueReexecOnTeleport) == "function" then
+            pcall(ClientCtx.queueReexecOnTeleport, true)
+        end
         notify("Christmas", "Returning to Overworld...", 3)
         pcall(function()
             TeleportService:Teleport(game.PlaceId, LocalPlayer)
         end)
     end
+
+    local riftReexecQueued = false
+    local krampusSeenAliveInRoom = false
+    local krampusRoomCleared = false
+    local krampusRoomEnteredAt = 0
 
     -- Monitor loop: Rift status, inventory, families, Krampus Gate & Bosses
     spawnLoop("XmasRiftMonitor", function()
@@ -4302,8 +4368,11 @@ do (function()
         local inRift = isInSnowRift()
         XS.inRift = inRift
 
+        local wantRewards = S.xmas and (S.xmas.autoDailyAndCapsules or S.xmas.autoClaimDaily)
+        local wantCapsules = S.xmas and (S.xmas.autoDailyAndCapsules or S.xmas.autoOpenCapsules)
+
         -- Auto Claim Christmas Daily (works anywhere)
-        if S.xmas and S.xmas.autoClaimDaily and LocalPlayer:GetAttribute("XmasDailyClaimableK0812xq") == true then
+        if wantRewards and LocalPlayer:GetAttribute("XmasDailyClaimableK0812xq") == true then
             if (os.clock() - lastDailyTryAt) >= 30 then
                 lastDailyTryAt = os.clock()
                 task.spawn(function()
@@ -4318,8 +4387,8 @@ do (function()
             end
         end
 
-        -- Auto Open Christmas Capsules
-        if S.xmas and S.xmas.autoOpenCapsules and (os.clock() - lastCapsuleAt) >= 2.2 then
+        -- Auto Open Christmas Capsules (paused during live Rift boss fights to prevent remote stutter)
+        if wantCapsules and not XS.krampusBossAlive and not XS.coalgrinAlive and (os.clock() - lastCapsuleAt) >= 2.5 then
             local keep = math.max(0, tonumber(S.xmas.capsuleKeepCandy) or 0)
             local spendable = XS.candyCount - keep
             if spendable >= 150 then
@@ -4338,6 +4407,10 @@ do (function()
         end
 
         if not inRift then
+            riftReexecQueued = false
+            krampusSeenAliveInRoom = false
+            krampusRoomCleared = false
+            krampusRoomEnteredAt = 0
             XS.isRed = false
             XS.timeLeftSec = 0
             XS.warmthPct = 100
@@ -4352,6 +4425,14 @@ do (function()
             clearGateEsp()
             task.wait(1.5)
             return
+        end
+
+        -- Arm queue_on_teleport as soon as we enter Snow Rift while Full Auto is active so return to Overworld auto-loads
+        if not riftReexecQueued and S.xmas and S.xmas.autoCycle then
+            riftReexecQueued = true
+            if type(ClientCtx.queueReexecOnTeleport) == "function" then
+                pcall(ClientCtx.queueReexecOnTeleport, true)
+            end
         end
 
         XS.isRed = (Workspace:GetAttribute("XmasRiftRedK0812b") == true)
@@ -4388,44 +4469,62 @@ do (function()
         local bf = Workspace:FindFirstChild("XmasBossK0812b")
         if bf then for _, m in ipairs(bf:GetChildren()) do if m:IsA("Model") then scanMobModel(m) end end end
 
+        if krampusLive then
+            krampusSeenAliveInRoom = true
+        elseif krampusSeenAliveInRoom and not krampusLive then
+            krampusRoomCleared = true
+        end
+
         XS.krampusBossAlive = krampusLive
         XS.coalgrinAlive = coalgrinLive
         table.sort(famList)
-        XS.familiesText = (#famList > 0) and table.concat(famList, " + ") or "Patrolling..."
+        local famText = (#famList > 0) and table.concat(famList, " + ") or "Patrolling..."
+        if #famList >= 2 and S.xmas then
+            local rf = tostring(S.xmas.riftDropFocus or "All Mobs")
+            if rf == "Frostbitten Pelt" and not famSet["Soot"] then
+                famText = famText .. " (No Pelt!)"
+            elseif rf == "Ember Wick" and not famSet["Hymns"] and not famSet["Ornaments"] then
+                famText = famText .. " (No Wick!)"
+            end
+        end
+        XS.familiesText = famText
 
-        -- Detect Krampus Gate (SnowRiftPortal / BossGate)
+        -- Detect Krampus Gate (SnowRiftPortal / BossGate) — built-in Alert & ESP when Auto Krampus or Full Auto is ON
         local gInst, gPos = findKrampusGate()
         local hrp = getHRP()
-        if gInst and gPos then
+        local wantGateTrack = S.xmas and (S.xmas.autoKrampus or S.xmas.autoCycle or S.xmas.krampusGateEsp)
+        if gInst and gPos and wantGateTrack then
             local gDist = hrp and (gPos - hrp.Position).Magnitude or 0
             XS.krampusGateFound = true
             XS.krampusGateDist = math.floor(gDist)
             XS.krampusGateInst = gInst
             XS.krampusGatePos = gPos
+            S.xmas.krampusGateEsp = true
             updateGateEsp(gInst, gPos, gDist)
-            if S.xmas and S.xmas.krampusAlert and alertedGateInst ~= gInst then
+            if alertedGateInst ~= gInst then
                 alertedGateInst = gInst
-                notify("Krampus Gate", ("Krampus Gate spawned %.0fm away (open for 2 min)."):format(gDist), 8)
+                notify("Krampus Gate", ("Krampus Gate spawned %.0fm away (open 2 min)."):format(gDist), 8)
             end
         else
-            XS.krampusGateFound = false
-            XS.krampusGateDist = 0
-            XS.krampusGateInst = nil
-            XS.krampusGatePos = nil
+            XS.krampusGateFound = (gInst ~= nil and gPos ~= nil)
+            XS.krampusGateDist = (gPos and hrp) and math.floor((gPos - hrp.Position).Magnitude) or 0
+            XS.krampusGateInst = gInst
+            XS.krampusGatePos = gPos
             clearGateEsp()
         end
 
         task.wait(1.0)
     end)
 
-    -- Fast Auto-Escape loop for Snow Rift specials:
+    -- Fast Built-in Auto-Escape loop for Snow Rift specials (runs automatically whenever any Christmas feature is ON):
     -- 1) Stocking Over Head (PlayerGui.XmasHoodK0812zn) -> instant clear
     -- 2) Krampus Naughty Sack & Coalgrin Freeze Jail (PlayerGui.XmasBossMashK0812b) -> FireServer("mash") every 0.09s
     local lastMashAt = 0
     local activeMashGui = nil
     spawnLoop("XmasAutoEscape", function()
         local xmas = S.xmas
-        if not xmas or not xmas.autoEscapeSpecials then
+        local wantEscape = xmas and (xmas.autoEscapeSpecials or xmas.autoCycle or xmas.autoRiftMobs or xmas.autoKrampus or xmas.autoCoalgrin)
+        if not wantEscape then
             task.wait(0.35)
             return
         end
@@ -4461,12 +4560,67 @@ do (function()
         task.wait(0.15)
     end)
 
-    -- Master Autonomous Runner: handles both Overworld (Key Farm + Auto Enter Rift) & Snow Rift (Warmup + Krampus + Cape + Cotton + Patrol Farm)
+    -- Master Autonomous Runner:
+    -- Overworld: Keys First (if < Min Keys) -> Surface & Auto Enter Rift (if >= Min Keys)
+    -- Snow Rift: Auto-Equip Warm Cape -> P1 Warmup -> P2 Escape -> P3 Coalgrin (Red Rift + Frozen Door) -> P4 Krampus Gate/Boss -> P5 Cape Craft -> P6 Mobs -> P7 Early-Break Patrol
+    local xmasWasActive = false
+    local xmasKeyGoalNotified = false
+    local xmasCapeEquipTried = false
+    local wasDeadInRift = false
+    local frozenDoorLastTryAt = 0
+    local snowmanWakeLastAt = 0
+
     spawnLoop("XmasRiftRunner", function()
         local xmas = S.xmas
-        if not xmas or not isLocalAlive() or isGuardPaused() then
+        if not xmas then task.wait(0.5); return end
+
+        local wantCycle   = (xmas.autoCycle == true)
+        local wantAnyXmas = wantCycle or xmas.autoFarmKeys or xmas.autoRiftMobs or xmas.autoKrampus or xmas.autoCoalgrin or xmas.autoCraftCape
+
+        if not wantAnyXmas then
+            if xmasWasActive then
+                xmasWasActive = false
+                xmasKeyGoalNotified = false
+                xmasOwnedFarm = false
+                xmas.autoEscapeSpecials = false
+                xmas.autoDodgeAoE = false
+                xmas.autoWarmup = false
+                S.farm.instaKill = false
+                syncMainFarm(false)
+                if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold, true) end
+                XS.busy = false
+                XS.status = XS.inRift and "Ready (In Rift)" or ("Overworld · %d Key(s)"):format(XS.keysCount)
+            end
+            task.wait(0.5)
+            return
+        end
+
+        xmasWasActive = true
+        -- Built-in combat & survivability enforcement while Christmas automation is active
+        S.player.autoRespawn = true
+        S.player.antiAfk = true
+        S.farm.autoAttack = true
+        S.farm.autoEquip = true
+        xmas.autoEscapeSpecials = true
+        xmas.autoDodgeAoE = true
+        if ClientCtx.AllowInstaKill ~= false then
+            S.farm.instaKill = true
+        end
+        if wantCycle and S.session then
+            S.session.autoReexec = true
+            S.session.autoPickSlot = true
+            S.session.autoDeploy = true
+        end
+
+        if isGuardPaused() then
             if XS.busy then XS.busy = false end
             task.wait(0.5)
+            return
+        end
+        if not isLocalAlive() then
+            if XS.inRift then wasDeadInRift = true end
+            if XS.busy then XS.busy = false end
+            task.wait(0.4)
             return
         end
         if type(ClientCtx.isCharacterDeployed) == "function" and not ClientCtx.isCharacterDeployed() then
@@ -4474,15 +4628,24 @@ do (function()
             return
         end
 
+        -- Edge Case #23: If player died inside KrampusRoom and respawned while BossGate is still open & Krampus not cleared,
+        -- clear enteredGateInst so Auto Krampus immediately re-enters the gate!
+        if wasDeadInRift and XS.inRift then
+            wasDeadInRift = false
+            if not krampusRoomCleared then
+                enteredGateInst = nil
+                gateAttempts = {}
+            end
+        end
+
         local hrp = getHRP()
         if not hrp then task.wait(0.4); return end
 
-        local wantCycle = (xmas.autoCycle == true)
-
         -- ====================================================================
-        -- PHASE A: OVERWORLD (Auto Craft Cape -> Auto Enter Rift -> Auto Farm Keys)
+        -- PHASE A: OVERWORLD (Cape Craft -> Keys Check -> Enter Rift OR Farm Keys)
         -- ====================================================================
         if not XS.inRift then
+            xmasCapeEquipTried = false
             -- 1. Auto Craft White Fur Cape if materials ready
             if xmas.autoCraftCape and not XS.hasWarmCape and XS.cottonCount >= 12 and XS.peltCount >= 4 and XS.wickCount >= 2 then
                 ClientCtx.craftWhiteFurCapeNow()
@@ -4490,25 +4653,39 @@ do (function()
                 return
             end
 
-            -- 2. Auto Open & Enter Snow Rift when keys >= targetKeys
-            local wantEnter = wantCycle or (xmas.autoEnterRift == true)
+            -- 2. Auto Open & Enter Snow Rift immediately once keys >= Min Keys (Full Auto)
             local minKeys = math.clamp(tonumber(xmas.targetKeys) or 1, 1, 10)
-            if wantEnter and XS.keysCount >= minKeys then
-                if (os.clock() - lastOpenRiftAt) >= 18 then
+            if wantCycle and XS.keysCount >= minKeys then
+                xmasKeyGoalNotified = false
+                if (os.clock() - lastOpenRiftAt) >= 15 then
                     xmasOwnedFarm = false
                     ClientCtx.openAndEnterSnowRift()
                     task.wait(1.0)
                     return
                 else
-                    XS.status = ("Waiting Rift teleport (%ds)..."):format(math.max(0, math.ceil(18 - (os.clock() - lastOpenRiftAt))))
+                    XS.status = ("Waiting Rift teleport (%ds)..."):format(math.max(0, math.ceil(15 - (os.clock() - lastOpenRiftAt))))
                     task.wait(0.6)
                     return
                 end
             end
 
-            -- 3. Auto Farm Rift Keys in Overworld
-            local wantKeyFarm = wantCycle or (xmas.autoFarmKeys == true)
+            -- 3. Overworld Key Farm: only runs when keys < Min Keys (or standalone Farm Rift Keys until Min Keys)
+            local wantKeyFarm = (wantCycle and XS.keysCount < minKeys) or (xmas.autoFarmKeys == true)
             if wantKeyFarm then
+                if (not wantCycle) and XS.keysCount >= minKeys then
+                    if xmasOwnedFarm then
+                        xmasOwnedFarm = false
+                        syncMainFarm(false)
+                    end
+                    if not xmasKeyGoalNotified then
+                        xmasKeyGoalNotified = true
+                        notify("Christmas", ("Reached target %d/%d Rift Keys!"):format(XS.keysCount, minKeys), 4)
+                    end
+                    XS.status = ("Keys Ready (%d/%d)"):format(XS.keysCount, minKeys)
+                    task.wait(0.8)
+                    return
+                end
+                xmasKeyGoalNotified = false
                 local method = tostring(xmas.keyFarmMethod or "Festive + Bosses")
                 xmasOwnedFarm = true
                 if method == "World Bosses (30%)" or method == "World Bosses Only (30% Key)" then
@@ -4534,21 +4711,34 @@ do (function()
 
         -- ====================================================================
         -- PHASE B: INSIDE SNOW RIFT
+        -- Order: Auto-Equip Cape -> P1 Warmup -> P2 Escape -> P3 Coalgrin -> P4 Krampus -> P5 Cape -> P6 Mobs -> P7 Patrol
         -- ====================================================================
 
-        -- Priority 1: Auto Warmup (skipped automatically if wearing White Fur Cape / Krampus Cloak)
-        local thresh = math.clamp(tonumber(xmas.warmupThreshold) or 30, 10, 65)
-        if xmas.autoWarmup and not XS.wearingWarmCape and XS.warmthPct <= thresh then
+        -- Auto-Equip White Fur Cape / Krampus Cloak once on Rift entry if owned in bag
+        if not xmasCapeEquipTried and XS.hasWarmCape and not XS.wearingWarmCape and XS.capeInstId then
+            xmasCapeEquipTried = true
+            local Events = type(ClientCtx.getEvents) == "function" and ClientCtx.getEvents() or nil
+            if Events and Events.Server and type(Events.Server.Fire) == "function" then
+                pcall(function() Events.Server:Fire("InventoryServer", "Equip", XS.capeInstId) end)
+                notify("Christmas", "Auto-equipped White Fur Cape for Snow Rift.", 3)
+                task.wait(0.35)
+            end
+        end
+
+        local inBossRm = isInBossRoom(hrp.Position)
+
+        -- Priority 1: Built-in Auto Warmup (skipped if wearing Warm Cape or inside a Boss Room)
+        if not XS.wearingWarmCape and not inBossRm and XS.warmthPct <= 30 then
             local wp, wd = findNearestWarmSource(hrp.Position)
             if wp then
                 XS.busy = true
                 XS.status = ("Warming up (%.0fm)"):format(wd or 0)
                 if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                 moveToCFrame(CFrame.new(wp.X, wp.Y + 3, wp.Z), false, function()
-                    return isAliveEpoch() and xmas.autoWarmup and not isGuardPaused()
+                    return isAliveEpoch() and wantAnyXmas and not isGuardPaused()
                 end)
                 local wt = os.clock()
-                while isAliveEpoch() and xmas.autoWarmup and not isGuardPaused()
+                while isAliveEpoch() and wantAnyXmas and not isGuardPaused()
                     and (tonumber(LocalPlayer:GetAttribute("WarmthK0712zp")) or 1) < 0.92
                     and (os.clock() - wt) < 8 do
                     XS.status = ("Refilling warmth (%d%%)"):format(XS.warmthPct)
@@ -4562,10 +4752,113 @@ do (function()
             end
         end
 
-        -- Priority 2: Auto Krampus (Enter Gate -> Wake & Fight Krampus Claus!)
-        if xmas.autoKrampus then
-            if XS.krampusGateFound and XS.krampusGateInst and XS.krampusGateInst ~= enteredGateInst then
+        -- Priority 3: Auto Coalgrin (Dual-Gate: Red Rift RedBossSpawn + Normal Rift Frozen Door / SnowmanRoom)
+        local wantCoalgrin = wantCycle or (xmas.autoCoalgrin == true)
+        if wantCoalgrin then
+            -- If Coalgrin is ALREADY alive (woken by us or another player), fight immediately so we never miss 3% ContribMin!
+            if XS.coalgrinAlive then
+                xmasOwnedFarm = true
+                syncMainFarm(true, "Nearest Mob")
+                XS.status = "Fighting Coalgrin!"
+                task.wait(0.4)
+                return
+            end
+
+            if not XS.krampusBossAlive then
+                local timingMode = tostring(xmas.coalgrinTiming or "Last 3 Min")
+                local timingOk = (timingMode == "Immediate") or (XS.timeLeftSec > 0 and XS.timeLeftSec <= 180)
+                local snowCenter = Vector3.new(2229, 526, 20070)
+
+                -- If already inside SnowmanRoom, wake Coalgrin immediately!
+                if inBossRm and (hrp.Position - snowCenter).Magnitude < 550 then
+                    if (os.clock() - snowmanWakeLastAt) >= 12 then
+                        snowmanWakeLastAt = os.clock()
+                        XS.busy = true
+                        XS.status = "Waking Coalgrin in SnowmanRoom..."
+                        moveToCFrame(CFrame.new(snowCenter.X, snowCenter.Y + 4, snowCenter.Z), false, function()
+                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        end, true)
+                        task.wait(2.5)
+                        XS.busy = false
+                        return
+                    end
+                elseif XS.isRed and timingOk and (os.clock() - (XS._lastCoalgrinWakeAt or 0)) >= 25 then
+                    -- Red Rift: Coalgrin sleeps on main island at RedBossSpawnK0812b
+                    local wakePos = nil
+                    for _, inst in ipairs(Workspace:GetDescendants()) do
+                        if inst.Name == "RedBossSpawnK0812b" or inst:GetAttribute("RedBossSpawnK0812b") == true then
+                            local p = getObjPos(inst)
+                            if p and p.Z > 15000 then wakePos = p; break end
+                        end
+                    end
+                    if wakePos then
+                        XS._lastCoalgrinWakeAt = os.clock()
+                        XS.busy = true
+                        XS.status = ("Waking Red Rift Coalgrin (%.0fm)..."):format((hrp.Position - wakePos).Magnitude)
+                        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                        moveToCFrame(CFrame.new(wakePos.X, wakePos.Y + 4, wakePos.Z), false, function()
+                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        end)
+                        local wt = os.clock()
+                        while isAliveEpoch() and wantCoalgrin and not isGuardPaused() and (os.clock() - wt) < 5.5 do
+                            XS.status = "Waiting Coalgrin wake..."
+                            local mfW = Workspace:FindFirstChild("Mobs")
+                            local spawned = false
+                            if mfW then
+                                for _, m in ipairs(mfW:GetChildren()) do
+                                    if m:IsA("Model") and m.Name:lower():find("coalgrin", 1, true) and m:FindFirstChildOfClass("Humanoid") then
+                                        spawned = true
+                                        break
+                                    end
+                                end
+                            end
+                            if spawned then break end
+                            task.wait(0.3)
+                        end
+                        XS.busy = false
+                        return
+                    end
+                elseif (not XS.isRed) and (not inBossRm) and (os.clock() - frozenDoorLastTryAt) >= 15 then
+                    -- Normal Snow Rift: check Frozen Door (enter if unlocked OR unlock if holding xmas_snowman_key + timingOk)
+                    local doorPP, doorPos, doorAct = findFrozenDoor()
+                    local isUnlocked = doorPP and (doorAct:find("enter", 1, true) or doorAct:find("open", 1, true))
+                    local canUnlock = doorPP and doorAct:find("unlock", 1, true) and XS.snowmanKeyCount >= 1 and timingOk
+                    if doorPos and (isUnlocked or canUnlock) then
+                        frozenDoorLastTryAt = os.clock()
+                        XS.busy = true
+                        XS.status = isUnlocked and "Entering Frozen Door..." or "Unlocking Frozen Door..."
+                        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                        local okD = moveToCFrame(CFrame.new(doorPos.X, doorPos.Y + 3, doorPos.Z), false, function()
+                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        end)
+                        if okD and doorPP and doorPP.Parent and doorPP.Enabled then
+                            triggerPrompt(doorPP, math.min(math.max(tonumber(doorPP.HoldDuration) or 0.5, 0.3), 2.5))
+                            if canUnlock then
+                                -- Frozen Door unlock animation takes 4.8s (DOOR_ANIM.DoorEnd = 4.8)
+                                XS.status = "Frozen Door opening (5s)..."
+                                task.wait(5.2)
+                                local doorPP2 = select(1, findFrozenDoor())
+                                if doorPP2 and doorPP2.Parent and doorPP2.Enabled then
+                                    triggerPrompt(doorPP2, math.min(math.max(tonumber(doorPP2.HoldDuration) or 0.4, 0.25), 2.0))
+                                    task.wait(1.0)
+                                end
+                            else
+                                task.wait(1.2)
+                            end
+                        end
+                        XS.busy = false
+                        return
+                    end
+                end
+            end
+        end
+
+        -- Priority 4: Auto Krampus (Enter BossGate -> Wake & Fight Krampus Claus!)
+        local wantKrampus = wantCycle or (xmas.autoKrampus == true)
+        if wantKrampus then
+            if XS.krampusGateFound and XS.krampusGateInst and XS.krampusGateInst ~= enteredGateInst and not krampusRoomCleared then
                 ClientCtx.glideToKrampusGate()
+                krampusRoomEnteredAt = os.clock()
                 task.wait(0.4)
                 return
             end
@@ -4576,126 +4869,75 @@ do (function()
                 task.wait(0.4)
                 return
             end
-            -- If inside KrampusRoom and Krampus hasn't woken yet, move toward room center to wake him
+            -- If inside KrampusRoom and Krampus hasn't woken yet (and room isn't already cleared), move to wake him
             local kRoom = findKrampusRoom()
-            if kRoom then
+            if kRoom and not krampusRoomCleared then
                 local rSpawn = kRoom:FindFirstChild("RoomSpawn", true)
                 local rPos = getObjPos(rSpawn) or getObjPos(kRoom)
                 if rPos and (hrp.Position - rPos).Magnitude < 700 then
-                    local wakePos = rPos + Vector3.new(-3, 5, -360)
-                    if (hrp.Position - wakePos).Magnitude > 140 then
-                        XS.busy = true
-                        XS.status = "Waking Krampus Claus..."
-                        moveToCFrame(CFrame.new(wakePos), false, function() return isAliveEpoch() and xmas.autoKrampus and not isGuardPaused() end)
-                        XS.busy = false
-                        task.wait(0.5)
-                        return
+                    if krampusRoomEnteredAt == 0 then krampusRoomEnteredAt = os.clock() end
+                    if (os.clock() - krampusRoomEnteredAt) > 22 and not krampusSeenAliveInRoom then
+                        krampusRoomCleared = true
+                    else
+                        local wakePos = rPos + Vector3.new(-3, 5, -360)
+                        if (hrp.Position - wakePos).Magnitude > 140 then
+                            XS.busy = true
+                            XS.status = "Waking Krampus Claus..."
+                            moveToCFrame(CFrame.new(wakePos), false, function() return isAliveEpoch() and wantKrampus and not isGuardPaused() end, true)
+                            XS.busy = false
+                            task.wait(0.5)
+                            return
+                        end
                     end
                 end
             end
         end
 
-        -- Priority 2b: Auto Wake Coalgrin (glide to RedBossSpawnK0812b / mission snowman marker to wake him)
-        if xmas.autoCoalgrin and not XS.coalgrinAlive and not XS.krampusBossAlive then
-            local missionActive = tostring(Workspace:GetAttribute("XmasRiftMissionK0812zn") or "") == "active"
-            if (missionActive or XS.isRed) and (os.clock() - (XS._lastCoalgrinWakeAt or 0)) >= 25 then
-                local wakePos = nil
-                for _, inst in ipairs(Workspace:GetDescendants()) do
-                    if inst.Name == "RedBossSpawnK0812b" or inst:GetAttribute("RedBossSpawnK0812b") == true then
-                        local p = getObjPos(inst)
-                        if p and p.Z > 15000 then
-                            wakePos = p
-                            break
-                        end
-                    end
-                end
-                if wakePos and (hrp.Position - wakePos).Magnitude > 30 then
-                    XS._lastCoalgrinWakeAt = os.clock()
-                    XS.busy = true
-                    XS.status = ("Waking Coalgrin (%.0fm)..."):format((hrp.Position - wakePos).Magnitude)
-                    if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
-                    moveToCFrame(CFrame.new(wakePos.X, wakePos.Y + 4, wakePos.Z), false, function()
-                        return isAliveEpoch() and xmas.autoCoalgrin and not isGuardPaused()
-                    end)
-                    local wt = os.clock()
-                    while isAliveEpoch() and xmas.autoCoalgrin and not isGuardPaused() and (os.clock() - wt) < 5.0 do
-                        XS.status = "Waiting Coalgrin wake..."
-                        local mfW = Workspace:FindFirstChild("Mobs")
-                        local spawned = false
-                        if mfW then
-                            for _, m in ipairs(mfW:GetChildren()) do
-                                if m:IsA("Model") and m.Name:lower():find("coalgrin", 1, true) and m:FindFirstChildOfClass("Humanoid") then
-                                    spawned = true
-                                    break
+        -- Priority 5: Auto White Fur Cape (collect up to 12 Snow Cotton + craft & equip when 4 Pelt & 2 Wick ready; skipped inside boss rooms)
+        if xmas.autoCraftCape and not XS.hasWarmCape and not inBossRm then
+            if XS.cottonCount >= 12 and XS.peltCount >= 4 and XS.wickCount >= 2 then
+                ClientCtx.craftWhiteFurCapeNow()
+                task.wait(0.5)
+                return
+            elseif XS.cottonCount < 12 then
+                local hf = Workspace:FindFirstChild("HerbNodes")
+                local bestNode, bestPP, bestPos, bestD = nil, nil, nil, math.huge
+                local now = os.clock()
+                if hf then
+                    for _, node in ipairs(hf:GetChildren()) do
+                        if node.Name:lower():find("snow_cotton", 1, true) and (cottonSkipUntil[node] or 0) < now then
+                            local pp = node:FindFirstChildWhichIsA("ProximityPrompt", true)
+                            if pp and pp.Enabled then
+                                local p = getObjPos(pp.Parent) or getObjPos(node)
+                                if p and p.Z > 15000 then
+                                    local d = (p - hrp.Position).Magnitude
+                                    if d < bestD then
+                                        bestD, bestNode, bestPP, bestPos = d, node, pp, p
+                                    end
                                 end
                             end
                         end
-                        if spawned then break end
-                        task.wait(0.3)
                     end
+                end
+                if bestNode and bestPos then
+                    XS.busy = true
+                    XS.status = ("Snow Cotton (%.0fm, %d/12)"):format(bestD, XS.cottonCount)
+                    if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                    local ok = moveToCFrame(CFrame.new(bestPos.X, bestPos.Y + 2.5, bestPos.Z), false, function()
+                        return isAliveEpoch() and xmas.autoCraftCape and not isGuardPaused()
+                    end)
+                    if ok and bestPP and bestPP.Parent and bestPP.Enabled then
+                        triggerPrompt(bestPP, math.min(math.max(tonumber(bestPP.HoldDuration) or 0.3, 0.2), 1.8))
+                        XS.cottonPicked = XS.cottonPicked + 1
+                    end
+                    cottonSkipUntil[bestNode] = os.clock() + 15
                     XS.busy = false
                     return
                 end
             end
         end
 
-        -- Priority 3: Auto Craft White Fur Cape at IslandB Anvil once ready
-        if xmas.autoCraftCape and not XS.hasWarmCape and XS.cottonCount >= 12 and XS.peltCount >= 4 and XS.wickCount >= 2 then
-            ClientCtx.craftWhiteFurCapeNow()
-            task.wait(0.5)
-            return
-        end
-
-        -- Priority 4: Auto Collect Snow Cotton (manual toggle OR auto until 12 for White Fur Cape)
-        local wantCotton = xmas.autoSnowCotton or (xmas.autoCraftCape and not XS.hasWarmCape and XS.cottonCount < 12)
-        if wantCotton then
-            local hf = Workspace:FindFirstChild("HerbNodes")
-            local bestNode, bestPP, bestPos, bestD = nil, nil, nil, math.huge
-            local now = os.clock()
-            if hf then
-                for _, node in ipairs(hf:GetChildren()) do
-                    if node.Name:lower():find("snow_cotton", 1, true) and (cottonSkipUntil[node] or 0) < now then
-                        local pp = node:FindFirstChildWhichIsA("ProximityPrompt", true)
-                        if pp and pp.Enabled then
-                            local p = getObjPos(pp.Parent) or getObjPos(node)
-                            if p and p.Z > 15000 then
-                                local d = (p - hrp.Position).Magnitude
-                                if d < bestD then
-                                    bestD, bestNode, bestPP, bestPos = d, node, pp, p
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            if bestNode and bestPos then
-                XS.busy = true
-                XS.status = ("Snow Cotton (%.0fm, %d/12)"):format(bestD, XS.cottonCount)
-                if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
-                local ok = moveToCFrame(CFrame.new(bestPos.X, bestPos.Y + 2.5, bestPos.Z), false, function()
-                    return isAliveEpoch() and (xmas.autoSnowCotton or xmas.autoCraftCape) and not isGuardPaused()
-                end)
-                if ok and bestPP and bestPP.Parent and bestPP.Enabled then
-                    pcall(fireproximityprompt, bestPP)
-                    task.wait(math.max(0.3, (bestPP.HoldDuration or 0) + 0.25))
-                    if bestPP.Parent and bestPP.Enabled then
-                        pcall(fireproximityprompt, bestPP, 0)
-                        task.wait(0.2)
-                    end
-                    XS.cottonPicked = XS.cottonPicked + 1
-                end
-                cottonSkipUntil[bestNode] = os.clock() + 15
-                XS.busy = false
-                return
-            elseif xmas.autoSnowCotton and not wantCycle and not xmas.autoRiftMobs then
-                XS.busy = false
-                XS.status = "Waiting Snow Cotton respawn"
-                task.wait(0.8)
-                return
-            end
-        end
-
-        -- Priority 5: Auto Farm Rift Mobs + Smart Island Patrol (so we never sit idle at spawn!)
+        -- Priority 6 & 7: Auto Farm Rift Mobs + Early-Break Smart Island Patrol
         local wantRiftFarm = wantCycle or (xmas.autoRiftMobs == true)
         if wantRiftFarm then
             xmasOwnedFarm = true
@@ -4705,15 +4947,14 @@ do (function()
             if curTarget and curTarget.Parent then
                 noTargetSince = 0
                 XS.status = XS.coalgrinAlive and "Fighting Coalgrin!" or ("Farming: " .. tostring(cs.currentTargetName or curTarget.Name))
-            else
+            elseif not inBossRm then
                 if noTargetSince == 0 then noTargetSince = os.clock() end
-                if (os.clock() - noTargetSince) >= 3.5 and (os.clock() - lastPatrolAt) >= 6.0 then
-                    -- Build patrol waypoints from WarmSources / island center so we wake & stream all mob packs
+                if (os.clock() - noTargetSince) >= 3.0 and (os.clock() - lastPatrolAt) >= 5.5 then
                     local pts = {}
                     for _, inst in ipairs(CollectionService:GetTagged("WarmSourceK0712zp")) do
                         if inst:IsDescendantOf(Workspace) then
                             local p = getObjPos(inst)
-                            if p and p.Z > 15000 then table.insert(pts, p) end
+                            if p and p.Z > 15000 and p.Y < 350 then table.insert(pts, p) end
                         end
                     end
                     if #pts > 0 then
@@ -4725,13 +4966,30 @@ do (function()
                         XS.status = ("Patrolling Rift (%.0fm)..."):format((wp - hrp.Position).Magnitude)
                         if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                         moveToCFrame(CFrame.new(wp.X, wp.Y + 4, wp.Z), false, function()
-                            return isAliveEpoch() and (xmas.autoCycle or xmas.autoRiftMobs) and not isGuardPaused()
+                            if not (isAliveEpoch() and (xmas.autoCycle or xmas.autoRiftMobs) and not isGuardPaused()) then
+                                return false
+                            end
+                            -- Early-break patrol the instant any live Rift mob streams within 320 studs!
+                            local lh = getHRP()
+                            local mfP = Workspace:FindFirstChild("Mobs")
+                            if lh and mfP then
+                                for _, m in ipairs(mfP:GetChildren()) do
+                                    local mp = getObjPos(m)
+                                    if mp and mp.Z > 15000 and (mp - lh.Position).Magnitude <= 320 then
+                                        local hm = m:FindFirstChildOfClass("Humanoid")
+                                        if hm and hm.Health > 0 then return false end
+                                    end
+                                end
+                            end
+                            return true
                         end)
                         XS.busy = false
                         return
                     end
                 end
                 XS.status = "Scanning Rift mobs..."
+            else
+                XS.status = krampusRoomCleared and "Boss cleared (returning soon)" or "Inside Boss Room..."
             end
         elseif xmasOwnedFarm then
             xmasOwnedFarm = false

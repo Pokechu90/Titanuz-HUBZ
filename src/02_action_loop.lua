@@ -651,7 +651,8 @@ do (function()
                     local mPos = mPosCheck
                     local dist = mPos and (mPos - myPos).Magnitude or math.huge
                     local isPriorityRiftBoss = inSnowRift and xmasCfg and (
-                        (xmasCfg.autoKrampus and isKrampus) or (xmasCfg.autoCoalgrin and isCoalgrin)
+                        ((xmasCfg.autoCycle or xmasCfg.autoKrampus) and isKrampus)
+                        or ((xmasCfg.autoCycle or xmasCfg.autoCoalgrin) and isCoalgrin)
                     ) or false
                     local isRiftPriority = false
                     -- Prioritize drop-target mobs within local pack range (<= 160 studs) so we never ping-pong across the island
@@ -1071,7 +1072,12 @@ do (function()
                     anchorY = _belowAnchor.surfaceY
                     dtBelow = nowT - (_belowAnchor.lastAt or nowT)
                 end
-                local belowY, nextSurf = computeBelowUndergroundY(anchorY, liveSurf, mPos.Y, dist, dtBelow)
+                local effDist = dist
+                local mobNameLow = tostring(mob:GetAttribute("MobType") or mob.Name):lower()
+                if mobNameLow:find("coalgrin", 1, true) or mobNameLow:find("krampus", 1, true) then
+                    effDist = math.max(dist, 12.5)
+                end
+                local belowY, nextSurf = computeBelowUndergroundY(anchorY, liveSurf, mPos.Y, effDist, dtBelow)
                 _belowAnchor.mob = mob
                 _belowAnchor.surfaceY = nextSurf
                 _belowAnchor.lastAt = nowT
@@ -1712,34 +1718,68 @@ do (function()
             or CombatState.holdCF
         if not destCF then return end
 
-        -- Auto Dodge Krampus/Coalgrin Red Circle AoE (Coal / Slam Telegraphs):
-        -- Keep hitting until ~0.35s before detonation (~75-85% full), then step outside radius + 6st and return.
-        if S.xmas and S.xmas.autoDodgeAoE ~= false and type(CombatState.xmasTelegraphs) == "table" and #CombatState.xmasTelegraphs > 0 then
-            local srvNow = Workspace:GetServerTimeNow()
-            local dp = destCF.Position
-            local dodgePos = nil
-            for i = #CombatState.xmasTelegraphs, 1, -1 do
-                local tg = CombatState.xmasTelegraphs[i]
-                if srvNow > (tg.detonateAt + 0.18) then
-                    table.remove(CombatState.xmasTelegraphs, i)
-                elseif srvNow >= (tg.detonateAt - 0.38) then
-                    local dx = dp.X - tg.pos.X
-                    local dz = dp.Z - tg.pos.Z
-                    local flatDist = math.sqrt(dx * dx + dz * dz)
-                    local safeR = (tg.r or 12) + 5.5
-                    if flatDist < safeR then
-                        local dirX, dirZ = 1, 0
-                        if flatDist > 0.2 then
-                            dirX, dirZ = dx / flatDist, dz / flatDist
+        -- Auto Dodge Krampus/Coalgrin Red Circle AoE (Coal / Slam / Roll Staff-Burst):
+        -- Keep hitting until ~0.38s before detonation (~75-85% full), evaluate 8 radial directions to escape ALL
+        -- overlapping circles simultaneously (clamped Y >= -88), then snap right back once detonation passes.
+        if type(CombatState.xmasTelegraphs) == "table" and #CombatState.xmasTelegraphs > 0 then
+            if hrp.Position.Z <= 15000 or not isLocalAlive() then
+                table.clear(CombatState.xmasTelegraphs)
+            elseif S.xmas and (S.xmas.autoDodgeAoE or S.xmas.autoCycle or S.xmas.autoRiftMobs or S.xmas.autoKrampus or S.xmas.autoCoalgrin) then
+                local srvNow = Workspace:GetServerTimeNow()
+                local dp = destCF.Position
+                local imminent = {}
+                local insideAny = false
+                local primaryPos, primarySafeR = nil, 0
+                for i = #CombatState.xmasTelegraphs, 1, -1 do
+                    local tg = CombatState.xmasTelegraphs[i]
+                    if srvNow > (tg.detonateAt + 0.22) then
+                        table.remove(CombatState.xmasTelegraphs, i)
+                    elseif srvNow >= (tg.detonateAt - 0.38) then
+                        local cPos = tg.pos
+                        if tg.boss and tg.boss.Parent then
+                            cPos = getModelPos(tg.boss) or cPos
                         end
-                        dodgePos = Vector3.new(tg.pos.X + dirX * (safeR + 1.5), dp.Y - 3, tg.pos.Z + dirZ * (safeR + 1.5))
-                        break
+                        if typeof(cPos) == "Vector3" then
+                            local safeR = (tg.r or 12) + 5.5
+                            table.insert(imminent, { pos = cPos, safeR = safeR })
+                            local dx = dp.X - cPos.X
+                            local dz = dp.Z - cPos.Z
+                            local fd = math.sqrt(dx * dx + dz * dz)
+                            if fd < safeR then
+                                insideAny = true
+                                if safeR > primarySafeR then
+                                    primarySafeR = safeR
+                                    primaryPos = cPos
+                                end
+                            end
+                        end
                     end
                 end
-            end
-            if dodgePos then
-                local rot = destCF - destCF.Position
-                destCF = CFrame.new(dodgePos) * rot
+                if insideAny and primaryPos then
+                    local bestCand, bestClear = nil, -math.huge
+                    local stepR = primarySafeR + 2.0
+                    local dodgeY = math.max(dp.Y - 2.0, -88)
+                    for k = 0, 7 do
+                        local ang = k * (math.pi * 0.25)
+                        local cx = primaryPos.X + math.cos(ang) * stepR
+                        local cz = primaryPos.Z + math.sin(ang) * stepR
+                        local minClear = math.huge
+                        for _, im in ipairs(imminent) do
+                            local ddx = cx - im.pos.X
+                            local ddz = cz - im.pos.Z
+                            local clr = math.sqrt(ddx * ddx + ddz * ddz) - im.safeR
+                            if clr < minClear then minClear = clr end
+                        end
+                        if minClear > bestClear then
+                            bestClear = minClear
+                            bestCand = Vector3.new(cx, dodgeY, cz)
+                        end
+                    end
+                    if bestCand then
+                        local rot = destCF - destCF.Position
+                        destCF = CFrame.new(bestCand) * rot
+                    end
+                end
             end
         end
 
@@ -2318,6 +2358,15 @@ do (function()
                     local r = tonumber(v1.r) or 16
                     local dur = tonumber(v1.t) or 0.9
                     table.insert(CombatState.xmasTelegraphs, { pos = v1.c, r = r, detonateAt = srvNow + dur })
+                elseif kind == "staff" and typeof(v1.boss) == "Instance" then
+                    -- Coalgrin Avalanche Roll spinning staff -> followed immediately by Burst (R = 26) at v1.t1
+                    local r = math.max(tonumber(v1.r1) or 26, 26)
+                    local endAt = tonumber(v1.t1) or (srvNow + 8.0)
+                    local bPos = getModelPos(v1.boss)
+                    table.insert(CombatState.xmasTelegraphs, { pos = bPos, boss = v1.boss, r = r, detonateAt = endAt })
+                elseif kind == "burst" and typeof(v1.c) == "Vector3" then
+                    local r = tonumber(v1.r) or 26
+                    table.insert(CombatState.xmasTelegraphs, { pos = v1.c, r = r, detonateAt = srvNow + 0.15 })
                 end
                 while #CombatState.xmasTelegraphs > 32 do
                     table.remove(CombatState.xmasTelegraphs, 1)
@@ -3114,6 +3163,11 @@ do (function()
         local threshold = tonumber(S.farm.instaKillThreshold) or 90
         if threshold ~= threshold then threshold = 90 end
         threshold = math.clamp(threshold, 5, 100)
+        local mlIk = tostring(mob:GetAttribute("MobType") or mob.Name):lower()
+        if mlIk:find("coalgrin", 1, true) or mlIk:find("krampus", 1, true) then
+            -- Ensure >= 8% damage dealt (> 3% ContribMin) so Victory Candy & boss drops always register
+            threshold = math.min(threshold, 92)
+        end
         local addonHP = tonumber(mob:GetAttribute("AddonHP"))
         local addonMaxHP = tonumber(mob:GetAttribute("AddonMaxHP"))
         local hpCur = (addonHP and addonMaxHP and addonMaxHP > 0) and addonHP or hum.Health

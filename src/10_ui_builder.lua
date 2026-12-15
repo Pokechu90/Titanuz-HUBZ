@@ -1299,6 +1299,11 @@ do
             Tooltip = "Safely glides back to your last death position right after respawning",
             Callback = function(v) S.player.tpBackOnDeath = v end,
         })
+        gbRight:AddToggle("StealthTransit", {
+            Text = "Stealth Underground Transit", Default = S.player.stealthTransit,
+            Tooltip = "Travels underneath terrain between mobs, bosses, and nodes so other players cannot see you flying (clamped safely above void)",
+            Callback = function(v) S.player.stealthTransit = v end,
+        })
         bindFlags(gbRight, "PlayerProtection", "Protection", S.player, {
             { "No fall damage", "noFallDmg" },
             { "Anti-AFK",       "antiAfk" },
@@ -1454,72 +1459,50 @@ do
     end
 
     -- ========================================================================
-    -- 9B. CHRISTMAS -> SNOW RIFT / BOSSES & SHOP
+    -- 9B. CHRISTMAS (COMPACT 1-TAB OVERHAUL)
     -- ========================================================================
     do
-        local tabLoop   = catXmas:AddSubTab("Snow Rift", "snowflake", "Full AFK loop, key farming & survival")
-        local gbMaster  = tabLoop:AddGroupbox({ Side = "Left",  Name = "AFK Cycle & Keys", IconName = "activity", Description = "Turn on Full Auto AFK to loop keys, rifts, and Krampus" })
-        local gbRift    = tabLoop:AddGroupbox({ Side = "Right", Name = "Inside Rift",      IconName = "shield",   Description = "Rift mob farming, warmth, and escape assists" })
+        local tabXmas  = catXmas:AddSubTab("Christmas", "snowflake", "Compact Snow Rift AFK, dual-gate bosses & rewards")
+        local gbLeft   = tabXmas:AddGroupbox({ Side = "Left",  Name = "AFK & Rift",       IconName = "activity", Description = "Keys -> Rift -> Bosses -> Mobs (built-in InstaKill, Respawn, Escape, Warmup & AoE Dodge)" })
+        local gbRight  = tabXmas:AddGroupbox({ Side = "Right", Name = "Bosses & Rewards", IconName = "skull",    Description = "Dual-gate Coalgrin, Krampus & Candy capsules" })
 
-        ui.lblXmasRift     = gbMaster:AddLabel("Overworld | Keys: 0 | Candy: 0", true)
-        ui.lblXmasCape     = gbMaster:AddLabel("Cape: Cotton 0/12, Pelt 0/4, Wick 0/2", true)
-        ui.lblXmasFamilies = gbMaster:AddLabel("Island: Overworld | Gate: None", true)
-        ui.lblXmasStatus   = gbMaster:AddLabel("Status: Idle", true)
+        ui.lblXmasRift   = gbLeft:AddLabel("Overworld | Keys: 0 | Candy: 0", true)
+        ui.lblXmasInfo   = gbLeft:AddLabel("Island: Overworld | Gate: None", true)
+        ui.lblXmasStatus = gbLeft:AddLabel("Status: Idle", true)
 
-        gbMaster:AddToggle("XmasAutoCycle", {
-            Text = "Full Auto AFK", Default = S.xmas.autoCycle,
-            Tooltip = "Runs the whole loop: farms keys in overworld, opens a rift, farms mobs, and enters Krampus Gate. Save your config + enable Auto Load in Settings for overnight AFK.",
+        gbLeft:AddToggle("XmasAutoCycle", {
+            Text = "Full Auto Christmas AFK", Default = S.xmas.autoCycle,
+            Tooltip = "24/7 loop: Keys (< Min Keys) -> Surface & Enter Rift -> Auto-Equip Cape -> Coalgrin -> Krampus -> Mobs. Auto-enables InstaKill, Auto Respawn, Re-Execute & Auto Slot.",
             Callback = function(v)
                 S.xmas.autoCycle = v
                 if v and type(ClientCtx.resetCombatMovement) == "function" then ClientCtx.resetCombatMovement() end
             end,
         })
-        gbMaster:AddToggle("XmasAutoFarmKeys", {
+
+        gbLeft:AddToggle("XmasAutoFarmKeys", {
             Text = "Farm Rift Keys", Default = S.xmas.autoFarmKeys,
-            Tooltip = "Farms overworld bosses (30% drop) and festive mobs (5% drop) until you reach Min Keys.",
+            Tooltip = "Farms overworld bosses (30%) and festive mobs (5%) until reaching Min Keys.",
             Callback = function(v)
                 S.xmas.autoFarmKeys = v
                 if v and type(ClientCtx.resetCombatMovement) == "function" then ClientCtx.resetCombatMovement() end
             end,
         })
-        gbMaster:AddDropdown("XmasKeyMethod", {
+        gbLeft:AddDropdown("XmasKeyMethod", {
             Text = "Key Source", Default = S.xmas.keyFarmMethod,
             Values = { "Festive + Bosses", "World Bosses (30%)", "Festive Mobs (5%)" },
-            Tooltip = "Pick what to farm for Snow Rift Keys in the overworld.",
             Callback = function(v) S.xmas.keyFarmMethod = v end,
         })
-        gbMaster:AddToggle("XmasAutoEnterRift", {
-            Text = "Auto Enter Rift", Default = S.xmas.autoEnterRift,
-            Tooltip = "Opens and starts a Snow Rift portal automatically once you hold enough keys.",
-            Callback = function(v) S.xmas.autoEnterRift = v end,
-        })
-        gbMaster:AddSlider("XmasTargetKeys", {
+        gbLeft:AddSlider("XmasTargetKeys", {
             Text = "Min Keys", Default = S.xmas.targetKeys, Min = 1, Max = 10, Rounding = 0, Suffix = " key",
-            Tooltip = "How many keys to hold before opening a rift.",
             Callback = function(v) S.xmas.targetKeys = v end,
         })
-        gbMaster:AddButton({
-            Text = "Enter Rift Now",
-            Func = function()
-                if type(ClientCtx.openAndEnterSnowRift) == "function" then
-                    task.spawn(ClientCtx.openAndEnterSnowRift)
-                end
-            end,
-        })
-        gbMaster:AddButton({
-            Text = "Leave Rift",
-            Func = function()
-                if type(ClientCtx.leaveSnowRift) == "function" then
-                    ClientCtx.leaveSnowRift()
-                end
-            end,
-        })
 
-        gbRift:AddToggle("XmasRiftMobs", {
+        gbLeft:AddToggle("XmasRiftMobs", {
             Text = "Farm Rift Mobs", Default = S.xmas.autoRiftMobs,
-            Tooltip = "Uses your Combat Auto Farm settings (Below/Behind, skills, parry) inside the rift and patrols when no mobs are near.",
+            Tooltip = "Farms Rift mobs with built-in InstaKill, Escape, Warmup, AoE Dodge & early-break patrol.",
             Callback = function(v)
                 S.xmas.autoRiftMobs = v
+                if v and type(ClientCtx.resetCombatMovement) == "function" then ClientCtx.resetCombatMovement() end
                 if not v and not S.xmas.autoCycle and S.farm.enabled and ClientCtx.XmasState and ClientCtx.XmasState.inRift then
                     S.farm.enabled = false
                     if Library.Toggles.FarmEnabled and Library.Toggles.FarmEnabled.Value ~= false then
@@ -1528,123 +1511,65 @@ do
                 end
             end,
         })
-        gbRift:AddDropdown("XmasRiftFocus", {
+        gbLeft:AddDropdown("XmasRiftFocus", {
             Text = "Target Priority", Default = S.xmas.riftDropFocus,
             Values = { "All Mobs", "Cape Drops (Pelt + Wick)", "Frostbitten Pelt", "Ember Wick", "Bosses Only" },
-            Tooltip = "Prioritizes drop mobs in the current pack without running back and forth across the island.",
             Callback = function(v) S.xmas.riftDropFocus = v end,
         })
 
-        local tgWarmup = gbRift:AddToggle("XmasAutoWarmup", {
-            Text = "Auto Warmup", Default = S.xmas.autoWarmup,
-            Tooltip = "Steps to the nearest fire for ~6s when warmth gets low. Skipped if you wear White Fur Cape.",
-            Callback = function(v) S.xmas.autoWarmup = v end,
-        })
-        local depWarmup = gbRift:AddDependencyBox()
-        depWarmup:SetupDependencies({ { tgWarmup, true } })
-        depWarmup:AddSlider("XmasWarmupPct", {
-            Text = "Warmup At", Default = S.xmas.warmupThreshold, Min = 10, Max = 65, Rounding = 0, Suffix = "%",
-            Tooltip = "Warmth level that triggers a quick stop at the nearest fire.",
-            Callback = function(v) S.xmas.warmupThreshold = v end,
-        })
-
-        gbRift:AddToggle("XmasAutoEscape", {
-            Text = "Auto Escape", Default = S.xmas.autoEscapeSpecials,
-            Tooltip = "Clears Stocking Over Head instantly and mashes out of Krampus Sack (stuns him 2.5s) and Coalgrin Freeze.",
-            Callback = function(v) S.xmas.autoEscapeSpecials = v end,
-        })
-        gbRift:AddToggle("XmasSnowCotton", {
-            Text = "Collect Snow Cotton", Default = S.xmas.autoSnowCotton,
-            Tooltip = "Picks Snow Cotton herbs around the island.",
-            Callback = function(v) S.xmas.autoSnowCotton = v end,
-        })
-        gbRift:AddToggle("XmasAutoCape", {
-            Text = "Auto White Fur Cape", Default = S.xmas.autoCraftCape,
-            Tooltip = "Picks up to 12 Cotton, then crafts and equips White Fur Cape once you have 4 Pelt and 2 Wick.",
-            Callback = function(v) S.xmas.autoCraftCape = v end,
-        })
-        gbRift:AddButton({
-            Text = "Warm Up",
+        gbLeft:AddButton({
+            Text = "Enter Rift",
             Func = function()
-                if type(ClientCtx.warmUpNow) == "function" then
-                    task.spawn(ClientCtx.warmUpNow)
+                if type(ClientCtx.openAndEnterSnowRift) == "function" then
+                    task.spawn(ClientCtx.openAndEnterSnowRift)
                 end
             end,
-        })
-        gbRift:AddButton({
-            Text = "Craft Cape",
+        }):AddButton({
+            Text = "Leave Rift",
             Func = function()
-                if type(ClientCtx.craftWhiteFurCapeNow) == "function" then
-                    task.spawn(ClientCtx.craftWhiteFurCapeNow)
+                if type(ClientCtx.leaveSnowRift) == "function" then
+                    ClientCtx.leaveSnowRift()
                 end
             end,
         })
 
-        local tabBoss   = catXmas:AddSubTab("Bosses & Shop", "skull", "Krampus, Coalgrin, daily rewards & capsules")
-        local gbKrampus = tabBoss:AddGroupbox({ Side = "Left",  Name = "Rift Bosses",      IconName = "skull", Description = "Krampus Gate tracking and boss fights" })
-        local gbMarket  = tabBoss:AddGroupbox({ Side = "Right", Name = "Daily & Capsules", IconName = "gift",  Description = "Auto claim daily rewards and roll capsules" })
-
-        gbKrampus:AddToggle("XmasAutoKrampus", {
-            Text = "Auto Krampus", Default = S.xmas.autoKrampus,
-            Tooltip = "Enters Krampus Gate when it spawns, wakes Krampus, and fights him automatically.",
-            Callback = function(v) S.xmas.autoKrampus = v end,
-        })
-        gbKrampus:AddToggle("XmasAutoCoalgrin", {
+        local tgCoal = gbRight:AddToggle("XmasAutoCoalgrin", {
             Text = "Auto Coalgrin", Default = S.xmas.autoCoalgrin,
-            Tooltip = "Automatically wakes Coalgrin at RedBossSpawn and focuses him first.",
+            Tooltip = "Dual-gate: wakes Coalgrin at RedBossSpawn in Red Rifts and unlocks/enters Frozen Door -> SnowmanRoom in Normal Rifts.",
             Callback = function(v) S.xmas.autoCoalgrin = v end,
         })
-        gbKrampus:AddToggle("XmasAutoDodgeAoE", {
-            Text = "Auto Dodge Boss AoE", Default = S.xmas.autoDodgeAoE,
-            Tooltip = "Steps out of Krampus Coal / Slam red telegraph circles ~0.35s before detonation, then snaps back.",
-            Callback = function(v) S.xmas.autoDodgeAoE = v end,
+        local depCoal = gbRight:AddDependencyBox()
+        depCoal:SetupDependencies({ { tgCoal, true } })
+        depCoal:AddDropdown("XmasCoalgrinTiming", {
+            Text = "Coalgrin Timing", Default = S.xmas.coalgrinTiming,
+            Values = { "Last 3 Min", "Immediate" },
+            Tooltip = "Last 3 Min farms mobs & Krampus first (since killing Coalgrin closes the Rift in 45s). Always fights immediately if Coalgrin is already awake.",
+            Callback = function(v) S.xmas.coalgrinTiming = v end,
         })
-        gbKrampus:AddToggle("XmasKrampusAlert", {
-            Text = "Gate Alert", Default = S.xmas.krampusAlert,
-            Tooltip = "Notifies you as soon as Krampus Gate spawns (open for 2 min).",
-            Callback = function(v) S.xmas.krampusAlert = v end,
-        })
-        gbKrampus:AddToggle("XmasKrampusEsp", {
-            Text = "Gate ESP", Default = S.xmas.krampusGateEsp,
-            Tooltip = "Shows a marker and distance on Krampus Gate.",
-            Callback = function(v) S.xmas.krampusGateEsp = v end,
-        })
-        gbKrampus:AddButton({
-            Text = "Go to Krampus Gate",
-            Func = function()
-                if type(ClientCtx.glideToKrampusGate) == "function" then
-                    task.spawn(ClientCtx.glideToKrampusGate)
-                end
-            end,
-        })
-        gbKrampus:AddLabel("Tip: Turn on Auto Load + Auto Re-Execute in Settings to keep Full Auto AFK running across teleports.", true)
 
-        gbMarket:AddToggle("XmasAutoDaily", {
-            Text = "Auto Claim Daily", Default = S.xmas.autoClaimDaily,
-            Tooltip = "Claims your daily Christmas reward automatically.",
-            Callback = function(v) S.xmas.autoClaimDaily = v end,
+        gbRight:AddToggle("XmasAutoKrampus", {
+            Text = "Auto Krampus", Default = S.xmas.autoKrampus,
+            Tooltip = "Built-in Gate Alert + ESP: enters BossGate immediately, re-enters if you die while open, and dodges Coal/Slam AoE.",
+            Callback = function(v) S.xmas.autoKrampus = v end,
         })
-        local tgCap = gbMarket:AddToggle("XmasAutoCapsules", {
-            Text = "Auto Roll Capsules", Default = S.xmas.autoOpenCapsules,
-            Tooltip = "Rolls Christmas Capsules (150 Candy each) while keeping your reserve.",
-            Callback = function(v) S.xmas.autoOpenCapsules = v end,
+        gbRight:AddToggle("XmasAutoCape", {
+            Text = "Auto White Fur Cape", Default = S.xmas.autoCraftCape,
+            Tooltip = "Collects up to 12 Snow Cotton, then crafts & equips White Fur Cape once 4 Pelt and 2 Wick are ready.",
+            Callback = function(v) S.xmas.autoCraftCape = v end,
         })
-        local depCap = gbMarket:AddDependencyBox()
-        depCap:SetupDependencies({ { tgCap, true } })
-        depCap:AddSlider("XmasKeepCandy", {
+
+        local tgRewards = gbRight:AddToggle("XmasAutoRewards", {
+            Text = "Auto Daily & Capsules", Default = S.xmas.autoDailyAndCapsules,
+            Tooltip = "Claims daily reward and rolls 150-Candy capsules (pauses during boss fights) while keeping your reserve.",
+            Callback = function(v) S.xmas.autoDailyAndCapsules = v end,
+        })
+        local depRewards = gbRight:AddDependencyBox()
+        depRewards:SetupDependencies({ { tgRewards, true } })
+        depRewards:AddSlider("XmasKeepCandy", {
             Text = "Keep Candy", Default = S.xmas.capsuleKeepCandy, Min = 0, Max = 10000, Rounding = 0, Suffix = " candy",
-            Tooltip = "Stops rolling capsules when Candy drops to this amount.",
             Callback = function(v) S.xmas.capsuleKeepCandy = v end,
         })
-        gbMarket:AddButton({
-            Text = "Claim Daily",
-            Func = function()
-                if type(ClientCtx.claimXmasDailyNow) == "function" then
-                    task.spawn(ClientCtx.claimXmasDailyNow)
-                end
-            end,
-        })
-        gbMarket:AddButton({
+        gbRight:AddButton({
             Text = "Roll 10 Capsules (1,500 Candy)",
             Func = function()
                 if type(ClientCtx.openXmasCapsulesNow) == "function" then
@@ -1883,7 +1808,7 @@ do
 
         pcall(function()
             local active = false
-            for _, id in ipairs({ "FarmEnabled", "FastM1", "AutoInstaKill", "ParryEnabled", "ParryVisualizer", "ParryRecording", "SilentAimEnabled", "LockEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "KaitunMiningEnabled", "MineEnabled", "ChopEnabled", "HarvestEnabled", "AutoFish", "XmasAutoCycle", "XmasAutoFarmKeys", "XmasAutoEnterRift", "XmasAutoWarmup", "XmasRiftMobs", "XmasSnowCotton", "XmasAutoCape", "XmasAutoCapsules", "FlyEnabled", "WsEnabled", "JhEnabled", "Noclip", "AutoHealItem", "AutoStats", "AutoRespawn", "TpDeath", "EspEnabled", "RadarHud", "BossNotifier", "FovEnabled" }) do
+            for _, id in ipairs({ "FarmEnabled", "FastM1", "AutoInstaKill", "ParryEnabled", "ParryVisualizer", "ParryRecording", "SilentAimEnabled", "LockEnabled", "AutoStoryQuest", "AutoGuildBoard", "AutoBossBounty", "KaitunMiningEnabled", "MineEnabled", "ChopEnabled", "HarvestEnabled", "AutoFish", "XmasAutoCycle", "XmasAutoFarmKeys", "XmasRiftMobs", "XmasAutoCoalgrin", "XmasAutoKrampus", "XmasAutoCape", "XmasAutoRewards", "FlyEnabled", "WsEnabled", "JhEnabled", "Noclip", "AutoHealItem", "AutoStats", "AutoRespawn", "TpDeath", "EspEnabled", "RadarHud", "BossNotifier", "FovEnabled" }) do
                 local toggle = Library.Toggles[id]
                 if toggle and toggle.Value then active = true; break end
             end
@@ -1970,23 +1895,21 @@ do
                     local mins = math.floor((xs.timeLeftSec or 0) / 60)
                     local secs = (xs.timeLeftSec or 0) % 60
                     local modeTag = xs.isRed and "Red Rift" or "Snow Rift"
-                    ui.lblXmasRift:SetText(("%s (%02d:%02d) | Warmth %d%% | Candy: %d"):format(modeTag, mins, secs, xs.warmthPct or 100, xs.candyCount or 0))
+                    local capeTag = xs.wearingWarmCape and "Cape ON" or ("Warmth " .. tostring(xs.warmthPct or 100) .. "%")
+                    ui.lblXmasRift:SetText(("%s (%02d:%02d) | %s | Candy: %d"):format(modeTag, mins, secs, capeTag, xs.candyCount or 0))
                 else
                     ui.lblXmasRift:SetText(("Overworld | Keys: %d | Candy: %d"):format(xs.keysCount or 0, xs.candyCount or 0))
                 end
-                if ui.lblXmasCape then
-                    if xs.wearingWarmCape then
-                        ui.lblXmasCape:SetText("White Fur Cape: Equipped")
-                    elseif xs.hasWarmCape then
-                        ui.lblXmasCape:SetText("White Fur Cape: In Bag (Click Craft Cape to equip)")
-                    else
-                        ui.lblXmasCape:SetText(("Cape: Cotton %d/12, Pelt %d/4, Wick %d/2"):format(xs.cottonCount or 0, xs.peltCount or 0, xs.wickCount or 0))
-                    end
+                local gateTxt = xs.krampusBossAlive and "Krampus Live"
+                    or (xs.krampusGateFound and ("Gate " .. tostring(xs.krampusGateDist) .. "m") or "No Gate")
+                local capeProgress = (not xs.hasWarmCape)
+                    and (" | Cape %d/12·%d/4·%d/2"):format(xs.cottonCount or 0, xs.peltCount or 0, xs.wickCount or 0) or ""
+                if ui.lblXmasInfo then
+                    ui.lblXmasInfo:SetText(("Island: %s | %s%s"):format(tostring(xs.familiesText or "-"), gateTxt, capeProgress))
                 end
-                local gateTxt = xs.krampusBossAlive and "Krampus Active"
-                    or (xs.krampusGateFound and ("Open (" .. tostring(xs.krampusGateDist) .. "m)") or "None")
-                ui.lblXmasFamilies:SetText(("Island: %s | Gate: %s"):format(tostring(xs.familiesText or "-"), gateTxt))
-                ui.lblXmasStatus:SetText("Status: " .. tostring(xs.status or "Idle"))
+                if ui.lblXmasStatus then
+                    ui.lblXmasStatus:SetText("Status: " .. tostring(xs.status or "Idle"))
+                end
             end
 
             local acctPrefix = S.ui.hideName and "Hidden" or tostring(LocalPlayer.DisplayName or LocalPlayer.Name or "Player")

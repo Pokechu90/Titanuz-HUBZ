@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.7",
+    Version       = "2.8",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.7",
+    version = "2.8",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -572,26 +572,29 @@ local S = {
         locationMode   = "Nearest Water", -- Nearest Water | Hearthvale Dock | Jade Lake
     },
     xmas = {
-        autoCycle          = false,
-        autoFarmKeys       = false,
-        keyFarmMethod      = "Festive + Bosses", -- Festive + Bosses | World Bosses (30%) | Festive Mobs (5%)
-        targetKeys         = 1,
-        autoEnterRift      = false,
-        autoRiftMobs       = false,
-        riftDropFocus      = "All Mobs", -- All Mobs | Cape Drops (Pelt + Wick) | Frostbitten Pelt | Ember Wick | Bosses Only
-        autoKrampus        = true,
-        autoCoalgrin       = true,
-        autoDodgeAoE       = true,
-        autoSnowCotton     = false,
-        autoCraftCape      = false,
-        autoWarmup         = true,
-        warmupThreshold    = 30,
-        autoEscapeSpecials = true,
-        krampusAlert       = true,
-        krampusGateEsp     = true,
-        autoClaimDaily     = true,
-        autoOpenCapsules   = false,
-        capsuleKeepCandy   = 0,
+        autoCycle            = false,
+        autoFarmKeys         = false,
+        keyFarmMethod        = "Festive + Bosses", -- Festive + Bosses | World Bosses (30%) | Festive Mobs (5%)
+        targetKeys           = 1,
+        autoEnterRift        = false,
+        autoRiftMobs         = false,
+        riftDropFocus        = "All Mobs", -- All Mobs | Cape Drops (Pelt + Wick) | Frostbitten Pelt | Ember Wick | Bosses Only
+        autoKrampus          = false,
+        autoCoalgrin         = false,
+        coalgrinTiming       = "Last 3 Min", -- Last 3 Min | Immediate
+        autoCraftCape        = false,
+        autoDailyAndCapsules = false,
+        capsuleKeepCandy     = 0,
+        -- Internal built-in flags (managed automatically when Christmas features are ON; all default OFF at rest)
+        autoDodgeAoE         = false,
+        autoSnowCotton       = false,
+        autoWarmup           = false,
+        warmupThreshold      = 30,
+        autoEscapeSpecials   = false,
+        krampusAlert         = false,
+        krampusGateEsp       = false,
+        autoClaimDaily       = false,
+        autoOpenCapsules     = false,
     },
     player = {
         wsEnabled      = false,
@@ -610,6 +613,7 @@ local S = {
         autoRespawn    = false,
         tpBackOnDeath  = false,
         antiAfk        = true,
+        stealthTransit = true,
     },
     guard = {
         playerGuard    = false,
@@ -2276,19 +2280,40 @@ local function moveToCFrame(targetCF, forceInstant, stillWanted, _viaCaveEntry)
         end
     end
 
-    -- Underground Stealth Transit for Auto Mine (3-leg: descend -> glide beneath terrain -> ascend at ore)
-    -- Hard-clamped >= -86 so Eldforge's Y < -92 Void Rescue (k1112t) is never triggered.
-    if not _viaCaveEntry and S.gather and S.gather.stealthUnderground and S.gather.mineEnabled then
+    -- Universal Underground Stealth Transit (Auto Farm Mob, Boss, Gather, Kaitun):
+    -- 3-leg: descend vertically -> glide horizontally beneath terrain -> ascend at target.
+    -- Hard-clamped >= -86 so Eldforge's Y < -92 Void Rescue (k1112t) is never triggered,
+    -- and skipped inside instanced Rift boss rooms (Y > 400) or deep caves / Mossroot Grotto.
+    local wantStealthTransit = (S.player and S.player.stealthTransit == true)
+        or (S.gather and S.gather.stealthUnderground == true and S.gather.mineEnabled == true)
+    if not _viaCaveEntry and wantStealthTransit then
         local sp = hrp.Position
         local tp = targetCF.Position
         local flatDist = Vector3.new(tp.X - sp.X, 0, tp.Z - sp.Z).Magnitude
         local notDeepOrGrotto = (sp.Y > -88) and (tp.Y > -88)
             and not isInMossrootGrottoPos(sp) and not wantsMossrootGrottoPos(tp)
-        if flatDist > 22 and notDeepOrGrotto then
-            local depth = math.clamp(tonumber(S.gather.stealthDepth) or 14, 8, 28)
-            if sp.Y <= (tp.Y - 8) then
-                -- Already underground (e.g. waking from stealth respawn wait): glide horizontally without digging deeper
-                local cruiseY = math.clamp(sp.Y, -86, tp.Y - 6)
+        local inFloatingBossRoom = (sp.Z > 15000 and sp.Y > 400 and tp.Y > 400)
+        if flatDist > 22 and notDeepOrGrotto and not inFloatingBossRoom then
+            local depth = math.clamp(tonumber(S.gather and S.gather.stealthDepth) or 14, 8, 28)
+            local gStart = findGroundY(sp.X, sp.Z, sp.Y + 60)
+            local gDest  = findGroundY(tp.X, tp.Z, tp.Y + 60)
+            local startAlreadyUnder = (sp.Y <= gStart - 3.0)
+            local destAlreadyUnder  = (tp.Y <= gDest - 3.0)
+            if startAlreadyUnder and destAlreadyUnder then
+                -- Both origin & destination are already underground (e.g. Below mob-to-mob): glide cleanly beneath terrain with zero extra bounce
+                local cruiseY = math.clamp(math.min(sp.Y, tp.Y), -86, math.min(gStart, gDest) - 4.0)
+                if math.abs(sp.Y - cruiseY) > 2.5 then
+                    local okAdj = moveToCFrame(CFrame.new(sp.X, cruiseY, sp.Z), false, stillWanted, true)
+                    if not okAdj or not isAliveEpoch() then return false end
+                    if stillWanted and not stillWanted() then return false end
+                end
+                local okAcross = moveToCFrame(CFrame.new(tp.X, cruiseY, tp.Z), false, stillWanted, true)
+                if not okAcross or not isAliveEpoch() then return false end
+                if stillWanted and not stillWanted() then return false end
+                return moveToCFrame(targetCF, false, stillWanted, true)
+            elseif startAlreadyUnder or sp.Y <= (tp.Y - 6) then
+                -- Origin is underground (e.g. Below farm or stealth wait) heading to a surface target: cruise horizontally then rise at target
+                local cruiseY = math.clamp(sp.Y, -86, tp.Y - 5)
                 local okAcross = moveToCFrame(CFrame.new(tp.X, cruiseY, tp.Z), false, stillWanted, true)
                 if not okAcross or not isAliveEpoch() then return false end
                 if stillWanted and not stillWanted() then return false end
