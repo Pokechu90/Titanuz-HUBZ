@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "3.0",
+    Version       = "3.1",
     Edition       = "Free", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = false,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "3.0",
+    version = "3.1",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -3544,8 +3544,19 @@ do (function()
                         or ((xmasCfg.autoCycle or xmasCfg.autoCoalgrin) and isCoalgrin)
                     ) or false
                     local isRiftPriority = false
-                    -- Prioritize drop-target mobs within local pack range (<= 160 studs) so we never ping-pong across the island
-                    if inSnowRift and riftFocus and dist <= 160 then
+                    -- Always prioritize Golden Lantern carrier mob (Snowman Door Key Fragment 2) anywhere in Snow Rift!
+                    local isLanternCarrier = false
+                    if inSnowRift then
+                        if mob:GetAttribute("LanternBearer") == true or mob:GetAttribute("KeyCarrier") == true or mob:GetAttribute("GoldenLantern") == true then
+                            isLanternCarrier = true
+                        elseif mob:FindFirstChild("GoldenLantern", true) or mob:FindFirstChild("KeyLantern", true) then
+                            isLanternCarrier = true
+                        end
+                    end
+                    if isLanternCarrier then
+                        isRiftPriority = true
+                    elseif inSnowRift and riftFocus and dist <= 160 then
+                        -- Prioritize drop-target mobs within local pack range (<= 160 studs) so we never ping-pong across the island
                         local mt = tostring(mob:GetAttribute("MobType") or mob.Name)
                         if riftFocus == "Cape Drops (Pelt + Wick)" or riftFocus == "Cape Materials (Pelt + Wick)" then
                             isRiftPriority = (mt == "Rooftop Poacher" or mt == "Chimney Creeper" or mt == "Candle Acolyte" or mt == "Frostlantern Wisp")
@@ -17303,6 +17314,417 @@ do (function()
     local krampusRoomCleared = false
     local krampusRoomEnteredAt = 0
 
+    -- Juniper the Elf Scout (Snowman Door Key: Fragment 1 minigames + Fragment 2 Golden Lantern + Key Pickup)
+    local elfQuest = { active = false, accepted = false, frag1 = false, frag2 = false, carrier = false, keyDropped = false, cooldown = 0 }
+    local elfMissionFx = { realPresentPos = nil, bellSeq = {}, lastBellAt = 0, ringingBells = false }
+    local elfSyncedThisRift = false
+    local elfAcceptTries = 0
+    local elfLastAcceptAt = 0
+    local elfFrag1StartAt = 0
+    local elfFrag1Skipped = false
+    local elfVisitedHooves = setmetatable({}, { __mode = "k" })
+
+    task.spawn(function()
+        local mobsRem = getAddonRemote("XmasRiftMobsK0812e")
+        if not mobsRem and ReplicatedStorage then
+            local ea = ReplicatedStorage:FindFirstChild("EldforgeAddons")
+            local rems = ea and ea:FindFirstChild("Remotes")
+            mobsRem = rems and rems:WaitForChild("XmasRiftMobsK0812e", 15)
+        end
+        if mobsRem and mobsRem:IsA("RemoteEvent") then
+            regConn(mobsRem.OnClientEvent:Connect(function(tag, payload)
+                if not isAliveEpoch() then return end
+                if (tag == "state" or tag == "dialog") and type(payload) == "table" then
+                    elfQuest = payload
+                    XS.elfQuest = payload
+                    if payload.frag1 then elfFrag1Skipped = false end
+                end
+            end))
+        end
+        local missRem = getAddonRemote("XmasRiftMissionsK1012o")
+        if not missRem and ReplicatedStorage then
+            local ea = ReplicatedStorage:FindFirstChild("EldforgeAddons")
+            local rems = ea and ea:FindFirstChild("Remotes")
+            missRem = rems and rems:WaitForChild("XmasRiftMissionsK1012o", 15)
+        end
+        if missRem and missRem:IsA("RemoteEvent") then
+            regConn(missRem.OnClientEvent:Connect(function(tag, kind, pos, meta)
+                if not isAliveEpoch() or tag ~= "fx" then return end
+                if kind == "jingle" and typeof(pos) == "Vector3" then
+                    elfMissionFx.realPresentPos = pos
+                elseif kind == "present" then
+                    elfMissionFx.realPresentPos = nil
+                elseif kind == "wrong" then
+                    table.clear(elfMissionFx.bellSeq)
+                elseif kind == "bell" and typeof(pos) == "Vector3" and not elfMissionFx.ringingBells then
+                    local now = os.clock()
+                    if (now - (elfMissionFx.lastBellAt or 0)) > 3.5 then
+                        table.clear(elfMissionFx.bellSeq)
+                    end
+                    if type(meta) == "table" and meta.wrong == true then
+                        table.clear(elfMissionFx.bellSeq)
+                    else
+                        local bPos = (type(meta) == "table" and typeof(meta.base) == "Vector3") and meta.base or pos
+                        table.insert(elfMissionFx.bellSeq, { i = (type(meta) == "table" and tonumber(meta.i)) or 1, pos = bPos })
+                        elfMissionFx.lastBellAt = now
+                    end
+                end
+            end))
+        end
+    end)
+
+    local function findJuniperNpcPos()
+        for _, root in ipairs({ Workspace:FindFirstChild("XmasSnowRiftLiveK0712zw"), Workspace:FindFirstChild("XmasQuestK0812eLive"), Workspace }) do
+            if root then
+                for _, d in ipairs(root:GetDescendants()) do
+                    if d:IsA("Model") and (d.Name:lower():find("juniper", 1, true) or tostring(d:GetAttribute("npcID") or ""):lower():find("juniper", 1, true)) then
+                        local p = getObjPos(d)
+                        if p and p.Z > 15000 then return p, d end
+                    end
+                end
+            end
+        end
+        return nil, nil
+    end
+
+    local function runJuniperKeyStep(hrp, wantCoalgrin)
+        if XS.isRed or XS.snowmanKeyCount >= 1 or XS.coalgrinAlive or XS.krampusBossAlive then
+            return false
+        end
+        local mobsRem = getAddonRemote("XmasRiftMobsK0812e")
+        if not elfSyncedThisRift and mobsRem and mobsRem:IsA("RemoteEvent") then
+            elfSyncedThisRift = true
+            pcall(function() mobsRem:FireServer("sync") end)
+            task.wait(0.35)
+        end
+
+        local eq = elfQuest
+        if type(eq) ~= "table" or not eq.active then return false end
+
+        -- Step 1: Snowman Door Key already dropped next to Juniper -> pick it up immediately!
+        if eq.keyDropped then
+            local qf = Workspace:FindFirstChild("XmasQuestK0812eLive")
+            local keyPP, keyPos = nil, nil
+            if qf then
+                for _, d in ipairs(qf:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") and d.Enabled then
+                        local t = (tostring(d.ObjectText or "") .. " " .. tostring(d.ActionText or "") .. " " .. tostring(d.Parent and d.Parent.Name or "")):lower()
+                        if t:find("key", 1, true) or t:find("pick", 1, true) or t:find("take", 1, true) then
+                            keyPP = d
+                            keyPos = getObjPos(d.Parent)
+                            break
+                        end
+                    end
+                end
+            end
+            if not keyPos then keyPos = select(1, findJuniperNpcPos()) end
+            if keyPos then
+                XS.busy = true
+                XS.status = "Picking up Snowman Door Key..."
+                if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                moveToCFrame(CFrame.new(keyPos.X, keyPos.Y + 3, keyPos.Z), false, function()
+                    return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                end)
+                if keyPP and keyPP.Parent and keyPP.Enabled then
+                    triggerPrompt(keyPP, math.min(math.max(tonumber(keyPP.HoldDuration) or 0.4, 0.2), 2.0))
+                end
+                task.wait(0.6)
+                readXmasInventory()
+                XS.busy = false
+                if XS.snowmanKeyCount >= 1 then
+                    notify("Christmas", "Picked up Snowman Door Key! Ready for Coalgrin.", 4)
+                end
+                return true
+            end
+            return false
+        end
+
+        -- Step 2: Accept Juniper's Snowman Door Key quest if not yet accepted
+        if not eq.accepted and (tonumber(eq.cooldown) or 0) <= 0 then
+            if (os.clock() - elfLastAcceptAt) >= 3.0 and elfAcceptTries < 4 then
+                elfLastAcceptAt = os.clock()
+                elfAcceptTries = elfAcceptTries + 1
+                if elfAcceptTries >= 2 then
+                    local jp = select(1, findJuniperNpcPos())
+                    if jp then
+                        XS.busy = true
+                        XS.status = "Accepting Juniper's Key Quest..."
+                        moveToCFrame(CFrame.new(jp.X, jp.Y + 3, jp.Z), false, function()
+                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        end)
+                        XS.busy = false
+                    end
+                end
+                if mobsRem and mobsRem:IsA("RemoteEvent") then
+                    pcall(function() mobsRem:FireServer("accept") end)
+                    task.wait(0.45)
+                    pcall(function() mobsRem:FireServer("sync") end)
+                end
+                local pg = LocalPlayer:FindFirstChild("PlayerGui")
+                local dlg = pg and pg:FindFirstChild("XmasElfDialogK0812e")
+                if dlg then pcall(function() dlg:Destroy() end) end
+                return true
+            end
+            return false
+        end
+
+        -- Step 3: Solve Fragment 1 (6 random minigames from Juniper; 75s stall guard so AFK never freezes)
+        if eq.accepted and not eq.frag1 and not elfFrag1Skipped then
+            if elfFrag1StartAt == 0 then elfFrag1StartAt = os.clock() end
+            if (os.clock() - elfFrag1StartAt) > 75 then
+                elfFrag1Skipped = true
+                return false
+            end
+
+            local mInfo = type(eq.missionK1012o) == "table" and eq.missionK1012o or {}
+            local mId = tostring(mInfo.id or "elves"):lower()
+            local qf = Workspace:FindFirstChild("XmasQuestK0812eLive")
+
+            -- 3a. Sack Thief (Stocking Snatcher quest mob)
+            if mId == "thief" then
+                local thiefMob = nil
+                local mf = Workspace:FindFirstChild("Mobs")
+                if mf then
+                    for _, m in ipairs(mf:GetChildren()) do
+                        local n = m.Name:lower()
+                        local mt = tostring(m:GetAttribute("MobType") or ""):lower()
+                        if (n:find("thief", 1, true) or mt == "stocking snatcher") and m:FindFirstChildOfClass("Humanoid") and m:FindFirstChildOfClass("Humanoid").Health > 0 then
+                            local hum = m:FindFirstChildOfClass("Humanoid")
+                            if n:find("thief", 1, true) or (hum.MaxHealth or 0) > 2500 then
+                                thiefMob = m
+                                break
+                            end
+                        end
+                    end
+                end
+                if thiefMob and type(ClientCtx.stepCombatAgainst) == "function" then
+                    XS.status = "Juniper: Hunting Sack Thief..."
+                    ClientCtx.stepCombatAgainst(thiefMob)
+                    return true
+                end
+                return false
+            end
+
+            if not qf then return false end
+
+            -- 3b. Lost Elves: find enabled ProximityPrompts on lost elves and guide them home
+            if mId == "elves" then
+                local bestPP, bestPos, bestD = nil, nil, math.huge
+                for _, d in ipairs(qf:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") and d.Enabled then
+                        local p = getObjPos(d.Parent)
+                        local objL = tostring(d.ObjectText or ""):lower()
+                        if p and p.Z > 15000 and not objL:find("juniper", 1, true) then
+                            local dist = (p - hrp.Position).Magnitude
+                            if dist < bestD then bestD, bestPP, bestPos = dist, d, p end
+                        end
+                    end
+                end
+                if bestPP and bestPos then
+                    XS.busy = true
+                    XS.status = ("Juniper: Saving Lost Elf (%.0fm)"):format(bestD)
+                    if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                    local ok = moveToCFrame(CFrame.new(bestPos.X, bestPos.Y + 3, bestPos.Z), false, function()
+                        return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                    end)
+                    if ok and bestPP.Parent and bestPP.Enabled then
+                        triggerPrompt(bestPP, math.min(math.max(tonumber(bestPP.HoldDuration) or 1.0, 0.35), 3.0))
+                        task.wait(0.35)
+                    end
+                    XS.busy = false
+                    return true
+                end
+                return false
+            end
+
+            -- 3c. Reindeer Tracks: follow glowing hoofprints -> clear guards -> hold E to calm reindeer
+            if mId == "reindeer" then
+                local calmPP, calmPos = nil, nil
+                local hoofInst, hoofPos, hoofD = nil, nil, math.huge
+                for _, d in ipairs(qf:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") and d.Enabled then
+                        local p = getObjPos(d.Parent)
+                        if p and p.Z > 15000 then calmPP, calmPos = d, p; break end
+                    elseif (d:IsA("BasePart") or d:IsA("Model")) and not elfVisitedHooves[d] then
+                        local nl = d.Name:lower()
+                        if nl:find("hoof", 1, true) or nl:find("clue", 1, true) or nl:find("track", 1, true) or nl:find("reindeer", 1, true) then
+                            local p = getObjPos(d)
+                            if p and p.Z > 15000 then
+                                local dist = (p - hrp.Position).Magnitude
+                                if dist < hoofD then hoofD, hoofInst, hoofPos = dist, d, p end
+                            end
+                        end
+                    end
+                end
+                if calmPP and calmPos then
+                    XS.busy = true
+                    XS.status = "Juniper: Calming Bone Reindeer..."
+                    if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                    local ok = moveToCFrame(CFrame.new(calmPos.X, calmPos.Y + 3, calmPos.Z), false, function()
+                        return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                    end)
+                    if ok and calmPP.Parent and calmPP.Enabled then
+                        triggerPrompt(calmPP, math.min(math.max(tonumber(calmPP.HoldDuration) or 2.0, 0.5), 3.5))
+                        task.wait(0.4)
+                    end
+                    XS.busy = false
+                    return true
+                elseif hoofInst and hoofPos then
+                    XS.busy = true
+                    XS.status = ("Juniper: Reindeer Track (%.0fm)"):format(hoofD)
+                    if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                    moveToCFrame(CFrame.new(hoofPos.X, hoofPos.Y + 3, hoofPos.Z), false, function()
+                        return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                    end)
+                    elfVisitedHooves[hoofInst] = true
+                    task.wait(0.4)
+                    XS.busy = false
+                    return true
+                end
+                return false
+            end
+
+            -- 3d. Mimic Presents: use exact XmasRiftMissionsK1012o "jingle" FX position to open ONLY the real present!
+            if mId == "mimic" then
+                local realPos = elfMissionFx.realPresentPos
+                if realPos then
+                    local bestPP, bestD = nil, math.huge
+                    for _, d in ipairs(qf:GetDescendants()) do
+                        if d:IsA("ProximityPrompt") and d.Enabled then
+                            local p = getObjPos(d.Parent)
+                            if p then
+                                local dist = (p - realPos).Magnitude
+                                if dist < bestD then bestD, bestPP = dist, d end
+                            end
+                        end
+                    end
+                    if bestPP and bestD <= 14 then
+                        XS.busy = true
+                        XS.status = "Juniper: Opening real Jingle Present!"
+                        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                        local ok = moveToCFrame(CFrame.new(realPos.X, realPos.Y + 3, realPos.Z), false, function()
+                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        end)
+                        if ok and bestPP.Parent and bestPP.Enabled then
+                            triggerPrompt(bestPP, math.min(math.max(tonumber(bestPP.HoldDuration) or 1.0, 0.35), 2.5))
+                            task.wait(0.4)
+                        end
+                        XS.busy = false
+                        return true
+                    end
+                else
+                    -- Move near crashed sled presents to trigger the 40-stud jingle FX
+                    local firstPos = nil
+                    for _, d in ipairs(qf:GetDescendants()) do
+                        if d:IsA("ProximityPrompt") and d.Enabled then
+                            local p = getObjPos(d.Parent)
+                            if p and p.Z > 15000 then firstPos = p; break end
+                        end
+                    end
+                    if firstPos and (hrp.Position - firstPos).Magnitude > 28 then
+                        XS.busy = true
+                        XS.status = "Juniper: Listening for Jingle Present..."
+                        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                        moveToCFrame(CFrame.new(firstPos.X, firstPos.Y + 4, firstPos.Z), false, function()
+                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        end)
+                        task.wait(2.2)
+                        XS.busy = false
+                        return true
+                    end
+                end
+                return false
+            end
+
+            -- 3e. Bell Melody: listen to server "bell" FX sequence, then ring towers in exact order!
+            if mId == "bells" then
+                local bells = {}
+                for _, d in ipairs(qf:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") and d.Enabled then
+                        local p = getObjPos(d.Parent)
+                        if p and p.Z > 15000 then table.insert(bells, { pp = d, pos = p }) end
+                    end
+                end
+                if #bells > 0 then
+                    local center = Vector3.zero
+                    for _, b in ipairs(bells) do center = center + b.pos end
+                    center = center / #bells
+                    if (hrp.Position - center).Magnitude > 65 then
+                        XS.busy = true
+                        XS.status = "Juniper: Moving to Bell Towers..."
+                        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                        moveToCFrame(CFrame.new(center.X, center.Y + 5, center.Z), false, function()
+                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        end)
+                        XS.busy = false
+                        return true
+                    end
+                    if #elfMissionFx.bellSeq >= 3 and (os.clock() - (elfMissionFx.lastBellAt or 0)) >= 1.25 then
+                        local seq = table.clone(elfMissionFx.bellSeq)
+                        table.clear(elfMissionFx.bellSeq)
+                        elfMissionFx.ringingBells = true
+                        XS.busy = true
+                        for idx, step in ipairs(seq) do
+                            if not isAliveEpoch() or isGuardPaused() or elfQuest.frag1 then break end
+                            local bestB, bestD = nil, math.huge
+                            for _, b in ipairs(bells) do
+                                local d = (b.pos - step.pos).Magnitude
+                                if d < bestD then bestD, bestB = d, b end
+                            end
+                            if bestB and bestB.pp.Parent and bestB.pp.Enabled then
+                                XS.status = ("Juniper: Ringing Bell %d/%d"):format(idx, #seq)
+                                moveToCFrame(CFrame.new(bestB.pos.X, bestB.pos.Y + 3, bestB.pos.Z), false, function()
+                                    return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                                end, true)
+                                triggerPrompt(bestB.pp, math.min(math.max(tonumber(bestB.pp.HoldDuration) or 0.5, 0.25), 2.0))
+                                task.wait(0.35)
+                            end
+                        end
+                        XS.busy = false
+                        elfMissionFx.ringingBells = false
+                        return true
+                    end
+                    XS.status = ("Juniper: Listening Bell Melody (%d notes)..."):format(#elfMissionFx.bellSeq)
+                    task.wait(0.4)
+                    return true
+                end
+                return false
+            end
+
+            -- 3f. Fennick's Sleigh: stay inside the 20-stud ring around the sleigh & clear ambush mobs!
+            if mId == "sleigh" then
+                local sleighPos = nil
+                for _, ch in ipairs(qf:GetChildren()) do
+                    if ch.Name:lower():find("sleigh", 1, true) then
+                        local p = getObjPos(ch)
+                        if p and p.Z > 15000 then sleighPos = p; break end
+                    end
+                end
+                if sleighPos then
+                    if (hrp.Position - sleighPos).Magnitude > 16 then
+                        XS.busy = true
+                        XS.status = "Juniper: Escorting Fennick's Sleigh..."
+                        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                        moveToCFrame(CFrame.new(sleighPos.X, sleighPos.Y + 3, sleighPos.Z), false, function()
+                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        end, true)
+                        XS.busy = false
+                        return true
+                    end
+                    -- Stand inside ring; let MobFarm handle any ambush mobs within 45 studs
+                    xmasOwnedFarm = true
+                    syncMainFarm(true, "Nearest Mob")
+                    XS.status = "Juniper: Defending Sleigh..."
+                    task.wait(0.4)
+                    return true
+                end
+                return false
+            end
+        end
+
+        return false
+    end
+
     -- Monitor loop: Rift status, inventory, families, Krampus Gate & Bosses
     spawnLoop("XmasRiftMonitor", function()
         readXmasInventory()
@@ -17352,6 +17774,13 @@ do (function()
             krampusSeenAliveInRoom = false
             krampusRoomCleared = false
             krampusRoomEnteredAt = 0
+            elfSyncedThisRift = false
+            elfAcceptTries = 0
+            elfFrag1StartAt = 0
+            elfFrag1Skipped = false
+            elfMissionFx.realPresentPos = nil
+            table.clear(elfMissionFx.bellSeq)
+            elfQuest = { active = false, accepted = false, frag1 = false, frag2 = false, carrier = false, keyDropped = false, cooldown = 0 }
             XS.isRed = false
             XS.timeLeftSec = 0
             XS.warmthPct = 100
@@ -17788,36 +18217,45 @@ do (function()
                         XS.busy = false
                         return
                     end
-                elseif (not XS.isRed) and (not inBossRm) and (os.clock() - frozenDoorLastTryAt) >= 15 then
-                    -- Normal Snow Rift: check Frozen Door (enter if unlocked OR unlock if holding xmas_snowman_key + timingOk)
-                    local doorPP, doorPos, doorAct = findFrozenDoor()
-                    local isUnlocked = doorPP and (doorAct:find("enter", 1, true) or doorAct:find("open", 1, true))
-                    local canUnlock = doorPP and doorAct:find("unlock", 1, true) and XS.snowmanKeyCount >= 1 and timingOk
-                    if doorPos and (isUnlocked or canUnlock) then
-                        frozenDoorLastTryAt = os.clock()
-                        XS.busy = true
-                        XS.status = isUnlocked and "Entering Frozen Door..." or "Unlocking Frozen Door..."
-                        if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
-                        local okD = moveToCFrame(CFrame.new(doorPos.X, doorPos.Y + 3, doorPos.Z), false, function()
-                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
-                        end)
-                        if okD and doorPP and doorPP.Parent and doorPP.Enabled then
-                            triggerPrompt(doorPP, math.min(math.max(tonumber(doorPP.HoldDuration) or 0.5, 0.3), 2.5))
-                            if canUnlock then
-                                -- Frozen Door unlock animation takes 4.8s (DOOR_ANIM.DoorEnd = 4.8)
-                                XS.status = "Frozen Door opening (5s)..."
-                                task.wait(5.2)
-                                local doorPP2 = select(1, findFrozenDoor())
-                                if doorPP2 and doorPP2.Parent and doorPP2.Enabled then
-                                    triggerPrompt(doorPP2, math.min(math.max(tonumber(doorPP2.HoldDuration) or 0.4, 0.25), 2.0))
-                                    task.wait(1.0)
-                                end
-                            else
-                                task.wait(1.2)
-                            end
-                        end
-                        XS.busy = false
+                elseif (not XS.isRed) and (not inBossRm) then
+                    -- Normal Snow Rift:
+                    -- 1) First auto-complete Juniper's Snowman Door Key quest (Fragment 1 minigame + Key pickup)
+                    --    while Fragment 2 (Golden Lantern mob) is prioritized automatically during mob farming!
+                    if XS.snowmanKeyCount == 0 and runJuniperKeyStep(hrp, wantCoalgrin) then
+                        task.wait(0.25)
                         return
+                    end
+                    -- 2) Once holding Snowman Door Key (at timingOk: Last 3 Min or Immediate) OR door already unlocked -> enter Frozen Door!
+                    if (os.clock() - frozenDoorLastTryAt) >= 15 then
+                        local doorPP, doorPos, doorAct = findFrozenDoor()
+                        local isUnlocked = doorPP and (doorAct:find("enter", 1, true) or doorAct:find("open", 1, true))
+                        local canUnlock = doorPP and doorAct:find("unlock", 1, true) and XS.snowmanKeyCount >= 1 and timingOk
+                        if doorPos and (isUnlocked or canUnlock) then
+                            frozenDoorLastTryAt = os.clock()
+                            XS.busy = true
+                            XS.status = isUnlocked and "Entering Frozen Door..." or "Unlocking Frozen Door..."
+                            if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                            local okD = moveToCFrame(CFrame.new(doorPos.X, doorPos.Y + 3, doorPos.Z), false, function()
+                                return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                            end)
+                            if okD and doorPP and doorPP.Parent and doorPP.Enabled then
+                                triggerPrompt(doorPP, math.min(math.max(tonumber(doorPP.HoldDuration) or 0.5, 0.3), 2.5))
+                                if canUnlock then
+                                    -- Frozen Door unlock animation takes 4.8s (DOOR_ANIM.DoorEnd = 4.8)
+                                    XS.status = "Frozen Door opening (5s)..."
+                                    task.wait(5.2)
+                                    local doorPP2 = select(1, findFrozenDoor())
+                                    if doorPP2 and doorPP2.Parent and doorPP2.Enabled then
+                                        triggerPrompt(doorPP2, math.min(math.max(tonumber(doorPP2.HoldDuration) or 0.4, 0.25), 2.0))
+                                        task.wait(1.0)
+                                    end
+                                else
+                                    task.wait(1.2)
+                                end
+                            end
+                            XS.busy = false
+                            return
+                        end
                     end
                 end
             end

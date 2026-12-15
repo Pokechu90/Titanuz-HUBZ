@@ -655,8 +655,19 @@ do (function()
                         or ((xmasCfg.autoCycle or xmasCfg.autoCoalgrin) and isCoalgrin)
                     ) or false
                     local isRiftPriority = false
-                    -- Prioritize drop-target mobs within local pack range (<= 160 studs) so we never ping-pong across the island
-                    if inSnowRift and riftFocus and dist <= 160 then
+                    -- Always prioritize Golden Lantern carrier mob (Snowman Door Key Fragment 2) anywhere in Snow Rift!
+                    local isLanternCarrier = false
+                    if inSnowRift then
+                        if mob:GetAttribute("LanternBearer") == true or mob:GetAttribute("KeyCarrier") == true or mob:GetAttribute("GoldenLantern") == true then
+                            isLanternCarrier = true
+                        elseif mob:FindFirstChild("GoldenLantern", true) or mob:FindFirstChild("KeyLantern", true) then
+                            isLanternCarrier = true
+                        end
+                    end
+                    if isLanternCarrier then
+                        isRiftPriority = true
+                    elseif inSnowRift and riftFocus and dist <= 160 then
+                        -- Prioritize drop-target mobs within local pack range (<= 160 studs) so we never ping-pong across the island
                         local mt = tostring(mob:GetAttribute("MobType") or mob.Name)
                         if riftFocus == "Cape Drops (Pelt + Wick)" or riftFocus == "Cape Materials (Pelt + Wick)" then
                             isRiftPriority = (mt == "Rooftop Poacher" or mt == "Chimney Creeper" or mt == "Candle Acolyte" or mt == "Frostlantern Wisp")
