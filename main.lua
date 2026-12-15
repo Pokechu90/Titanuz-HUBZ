@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "3.1",
+    Version       = "3.2",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "3.1",
+    version = "3.2",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -3544,10 +3544,10 @@ do (function()
                         or ((xmasCfg.autoCycle or xmasCfg.autoCoalgrin) and isCoalgrin)
                     ) or false
                     local isRiftPriority = false
-                    -- Always prioritize Golden Lantern carrier mob (Snowman Door Key Fragment 2) anywhere in Snow Rift!
+                    -- Always prioritize Golden Lantern carrier mob (verified attr: KeyCarrierK0812e == true) anywhere in Snow Rift!
                     local isLanternCarrier = false
                     if inSnowRift then
-                        if mob:GetAttribute("LanternBearer") == true or mob:GetAttribute("KeyCarrier") == true or mob:GetAttribute("GoldenLantern") == true then
+                        if mob:GetAttribute("KeyCarrierK0812e") == true or mob:GetAttribute("LanternBearer") == true or mob:GetAttribute("KeyCarrier") == true or mob:GetAttribute("GoldenLantern") == true then
                             isLanternCarrier = true
                         elseif mob:FindFirstChild("GoldenLantern", true) or mob:FindFirstChild("KeyLantern", true) then
                             isLanternCarrier = true
@@ -17321,6 +17321,7 @@ do (function()
     local elfAcceptTries = 0
     local elfLastAcceptAt = 0
     local elfFrag1StartAt = 0
+    local elfFrag1LastProg = -1
     local elfFrag1Skipped = false
     local elfVisitedHooves = setmetatable({}, { __mode = "k" })
 
@@ -17468,15 +17469,19 @@ do (function()
             return false
         end
 
-        -- Step 3: Solve Fragment 1 (6 random minigames from Juniper; 75s stall guard so AFK never freezes)
+        -- Step 3: Solve Fragment 1 (6 random minigames from Juniper; 75s NO-PROGRESS stall guard so active progress never times out!)
         if eq.accepted and not eq.frag1 and not elfFrag1Skipped then
-            if elfFrag1StartAt == 0 then elfFrag1StartAt = os.clock() end
+            local mInfo = type(eq.missionK1012o) == "table" and eq.missionK1012o or {}
+            local curProg = (tonumber(mInfo.prog) or 0) + (tonumber(eq.lostFound) or 0)
+            if elfFrag1StartAt == 0 or curProg ~= elfFrag1LastProg then
+                elfFrag1LastProg = curProg
+                elfFrag1StartAt = os.clock()
+            end
             if (os.clock() - elfFrag1StartAt) > 75 then
                 elfFrag1Skipped = true
                 return false
             end
 
-            local mInfo = type(eq.missionK1012o) == "table" and eq.missionK1012o or {}
             local mId = tostring(mInfo.id or "elves"):lower()
             local qf = Workspace:FindFirstChild("XmasQuestK0812eLive")
 
@@ -17777,6 +17782,7 @@ do (function()
             elfSyncedThisRift = false
             elfAcceptTries = 0
             elfFrag1StartAt = 0
+            elfFrag1LastProg = -1
             elfFrag1Skipped = false
             elfMissionFx.realPresentPos = nil
             table.clear(elfMissionFx.bellSeq)

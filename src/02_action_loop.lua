@@ -655,10 +655,10 @@ do (function()
                         or ((xmasCfg.autoCycle or xmasCfg.autoCoalgrin) and isCoalgrin)
                     ) or false
                     local isRiftPriority = false
-                    -- Always prioritize Golden Lantern carrier mob (Snowman Door Key Fragment 2) anywhere in Snow Rift!
+                    -- Always prioritize Golden Lantern carrier mob (verified attr: KeyCarrierK0812e == true) anywhere in Snow Rift!
                     local isLanternCarrier = false
                     if inSnowRift then
-                        if mob:GetAttribute("LanternBearer") == true or mob:GetAttribute("KeyCarrier") == true or mob:GetAttribute("GoldenLantern") == true then
+                        if mob:GetAttribute("KeyCarrierK0812e") == true or mob:GetAttribute("LanternBearer") == true or mob:GetAttribute("KeyCarrier") == true or mob:GetAttribute("GoldenLantern") == true then
                             isLanternCarrier = true
                         elseif mob:FindFirstChild("GoldenLantern", true) or mob:FindFirstChild("KeyLantern", true) then
                             isLanternCarrier = true
