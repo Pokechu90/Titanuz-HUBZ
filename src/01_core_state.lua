@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "3.6",
+    Version       = "3.7",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -388,7 +388,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "3.6",
+    version = "3.7",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -674,10 +674,10 @@ local S = {
 }
 
 -- Hard runtime feature gate for Free Edition (main_free.lua):
--- Free includes ONLY: Auto Farm Mob, Auto Chop, Auto Fish, and Auto Guild Hunts (capped at Rank F -> E / up to 2nd Promotion; Rank D+ / Scorpion auto-disables).
+-- Free includes ONLY: Auto Farm Mob, Auto Parry, Auto Chop, Auto Fish, and Auto Guild Hunts (capped at Rank F -> E / up to 2nd Promotion; Rank D+ / Scorpion auto-disables), speed capped at 25 st/s.
 function ClientCtx.enforceFreeEditionLimits()
     if not ClientCtx.IsFreeEdition then return false end
-    -- Combat / Farm: allow core Auto Farm Mob; lock InstaKill, Bosses Only, Festive Xmas, Boss Route & Boss Auto Hop
+    -- Combat / Farm: allow core Auto Farm Mob & Auto Parry; lock InstaKill, Bosses Only, Festive Xmas, Boss Route & Boss Auto Hop
     S.farm.instaKill = false
     S.farm.instaKillVis = false
     S.farm.bossRoute = false
@@ -687,13 +687,7 @@ function ClientCtx.enforceFreeEditionLimits()
     if S.farm.mode == "Bosses Only" or S.farm.mode == "Festive Mobs (Xmas)" then
         S.farm.mode = "Nearest Mob"
     end
-    -- Parry & Aim: Premium Only
-    S.parry.enabled = false
-    S.parry.autoClash = false
-    S.parry.autoQte = false
-    S.parry.visualizer = false
-    S.parry.recording = false
-    S.parry.logHud = false
+    -- Aim (Silent Aim & Camera Lock-On): Premium Only
     S.lockon.enabled = false
     S.lockon.silentAim = false
     -- Progression: Premium Only

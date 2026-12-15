@@ -269,7 +269,7 @@ do
     for _, b in ipairs(ELD.BOSSES) do table.insert(bossNameList, b.name) end
 
     -- Flagship IconRail modules; section tabs remain available in both Top and Side layouts.
-    local catCombat   = Window:AddTab({ Name = "Combat", Icon = "swords", Description = isFreeEdition and "Auto Farm Mob (Free)" or "Combat controls & telemetry" })
+    local catCombat   = Window:AddTab({ Name = "Combat", Icon = "swords", Description = isFreeEdition and "Auto Farm Mob & Auto Parry (Free)" or "Combat controls & telemetry" })
     local catWorld    = Window:AddTab({ Name = "World", Icon = "globe", Description = isFreeEdition and "Guild Hunts (<= Promo 2), Auto Chop & Auto Fish" or "Quests, gathering & travel" })
     local catXmas     = (not isFreeEdition) and Window:AddTab({ Name = "Christmas", Icon = "snowflake", Description = "Snow Rift, Krampus & Xmas Event" }) or nil
     local catPlayer   = (not isFreeEdition) and Window:AddTab({ Name = "Player", Icon = "user", Description = "Character, safety & visuals" }) or nil
@@ -539,9 +539,8 @@ do
     end
 
     -- ========================================================================
-    -- 2. COMBAT -> PARRY (PREMIUM ONLY)
+    -- 2. COMBAT -> PARRY (AVAILABLE IN FREE & PREMIUM)
     -- ========================================================================
-    if not isFreeEdition then
     do
         local tab    = catCombat:AddSubTab("Parry", "shield", "Auto parry, hitboxes & timing")
         local gbLeft = tab:AddGroupbox({ Side = "Left", Name = "Defense", IconName = "shield-check", Description = "Defensive assists & visualization" })
@@ -637,7 +636,6 @@ do
             table.clear(PE.records); PE.recordSeq = 0; PE.resetCalibrations()
             notify("Parry Recorder", "Cleared recorded timings and calibrations.", 2.5)
         end })
-    end
     end
 
     -- ========================================================================
@@ -1681,7 +1679,7 @@ do
         ui.lblStats   = gbAccount:AddLabel("Race: ? | SP: 0 | Ping: 0ms", true)
         gbAccount:AddLabel(("Engine: %s · UI: BeverlyLIB"):format(tostring(ClientCtx.Edition or "Premium")), true)
         if isFreeEdition then
-            gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2) · Speed 25 st/s", true)
+            gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Parry · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2) · Speed 25 st/s", true)
         end
         gbAccount:AddButton({ Text = "Unload Hub", Risky = true, Tooltip = "Confirm before unloading the UI and session resources", Func = function()
             Window:AddDialog("Fluffy_UnloadHub", {
