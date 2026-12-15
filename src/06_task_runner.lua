@@ -4877,9 +4877,11 @@ do (function()
         XS.warmthPct = w and math.floor(math.clamp(w * 100, 0, 100) + 0.5) or 100
         XS.coldState = tostring(LocalPlayer:GetAttribute("ColdStateK0712zp") or "warm")
 
-        -- Detect active island mob families & live Rift bosses
+        -- Detect active island mob families & live Rift bosses (realm-isolated: Island Y <= 400 vs Boss Room Y > 400)
         local famSet, famList = {}, {}
         local krampusLive, coalgrinLive = false, false
+        local hrpMon = getHRP()
+        local monInBossRoom = hrpMon and isInBossRoom(hrpMon.Position) or false
         local function scanMobModel(m)
             local mp = getObjPos(m)
             if not mp or mp.Z <= 15000 then return end
@@ -4888,7 +4890,8 @@ do (function()
             local mt = tostring(m:GetAttribute("MobType") or m.Name)
             local ml = mt:lower()
             local isIntroProp = ml:find("intro", 1, true) ~= nil
-            if hum and not isIntroProp then
+            local mobInBossRoom = (mp.Y > 400)
+            if hum and not isIntroProp and (mobInBossRoom == monInBossRoom) then
                 if ml:find("krampus", 1, true) then krampusLive = true end
                 if ml:find("coalgrin", 1, true) then coalgrinLive = true end
             end
@@ -4905,7 +4908,7 @@ do (function()
 
         if krampusLive then
             krampusSeenAliveInRoom = true
-        elseif krampusSeenAliveInRoom and not krampusLive then
+        elseif krampusSeenAliveInRoom and monInBossRoom and not krampusLive then
             krampusRoomCleared = true
         end
 
@@ -5233,7 +5236,7 @@ do (function()
                 local snowCenter = Vector3.new(2229, 526, 20070)
 
                 -- If already inside SnowmanRoom, wake Coalgrin immediately!
-                if inBossRm and (hrp.Position - snowCenter).Magnitude < 550 then
+                if inBossRm and (hrp.Position - snowCenter).Magnitude < 650 then
                     if (os.clock() - snowmanWakeLastAt) >= 12 then
                         snowmanWakeLastAt = os.clock()
                         XS.busy = true

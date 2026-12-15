@@ -569,6 +569,10 @@ do (function()
         local bossOrder = tostring(S.farm.bossOrder or "Priority")
         local rotTargetBoss = nil
         local inSnowRift = myPos.Z > 15000
+        local playerInBossRoom = inSnowRift and (myPos.Y > 400)
+        if playerInBossRoom then
+            maxRange = math.max(maxRange, 1200)
+        end
         if mode == "Bosses Only" then
             configuredBosses, bossPrioRank, hasExplicitBossFilter = getConfiguredBossList()
             if bossOrder == "Rotation" then
@@ -618,7 +622,12 @@ do (function()
             local mobTypeLower = tostring(mob:GetAttribute("MobType") or mob.Name):lower()
             local isKrampus = mobTypeLower:find("krampus", 1, true) ~= nil
             local isCoalgrin = mobTypeLower:find("coalgrin", 1, true) ~= nil
+            local mobInBossRoom = inSnowRift and mPosCheck and (mPosCheck.Y > 400) or false
             if inSnowRift and mPosCheck and mPosCheck.Z <= 15000 then
+                allowed = false
+            elseif inSnowRift and mPosCheck and (playerInBossRoom ~= mobInBossRoom) then
+                -- Isolate floating Snow Rift boss rooms (SnowmanRoom / KrampusRoom at Y > 400) from main island (Y <= 400)
+                -- so pre-spawned SnowmanRoom Coalgrin never causes cross-room glides or rubberbands from the island.
                 allowed = false
             elseif inSnowRift and (riftFocus == "Bosses Only" or riftFocus == "Rift Bosses Only") then
                 allowed = isBossModel(mob) or isKrampus or isCoalgrin
@@ -1053,10 +1062,13 @@ do (function()
                     standPos = Vector3.new(mPos.X, myHrp and myHrp.Position.Y or (mPos.Y - 12), mPos.Z)
                 end
             else
+                local mobNameLow = tostring(mob:GetAttribute("MobType") or mob.Name):lower()
+                local isXmasBoss = mobNameLow:find("coalgrin", 1, true) ~= nil or mobNameLow:find("krampus", 1, true) ~= nil
                 -- Floor-locked underground positioning: probes the real floor underneath the mob's actual position
                 -- so jumping/flying bosses never lift us into mid-air AND multi-level cave ramps never trap us below.
-                local tx = mPos.X - flatLook.X * 1.6
-                local tz = mPos.Z - flatLook.Z * 1.6
+                -- Center directly beneath Coalgrin/Krampus (0 horiz offset) so short-reach weapons (Daggers) always hit!
+                local tx = isXmasBoss and mPos.X or (mPos.X - flatLook.X * 1.6)
+                local tz = isXmasBoss and mPos.Z or (mPos.Z - flatLook.Z * 1.6)
                 local surfAtMob   = resolveGroundSurfaceY(mPos.X, mPos.Z, mPos.Y, farmRp, 1.5, 140)
                 local surfAtStand = resolveGroundSurfaceY(tx, tz, mPos.Y, farmRp, 1.5, 140)
                 local liveSurf
@@ -1083,11 +1095,9 @@ do (function()
                     anchorY = _belowAnchor.surfaceY
                     dtBelow = nowT - (_belowAnchor.lastAt or nowT)
                 end
+                -- Keep melee weapons (e.g. Daggers) strictly within hit reach under Coalgrin/Krampus (~6.8 st vertical, head still 1.3 st underground)
+                -- while Auto Dodge Boss AoE sidesteps red circles radially before detonation.
                 local effDist = dist
-                local mobNameLow = tostring(mob:GetAttribute("MobType") or mob.Name):lower()
-                if mobNameLow:find("coalgrin", 1, true) or mobNameLow:find("krampus", 1, true) then
-                    effDist = math.max(dist, 12.5)
-                end
                 local belowY, nextSurf = computeBelowUndergroundY(anchorY, liveSurf, mPos.Y, effDist, dtBelow)
                 _belowAnchor.mob = mob
                 _belowAnchor.surfaceY = nextSurf

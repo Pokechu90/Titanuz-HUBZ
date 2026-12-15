@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "3.2",
+    Version       = "3.3",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "3.2",
+    version = "3.3",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -2608,6 +2608,12 @@ do
     local function isVoidRescueDisplacement(actualPos, expectedPos, dist, now)
         if dist > 40 and (now - (ClientCtx.LastVoidRescueAt or 0)) <= 3.5 then
             return true
+        end
+        -- Snow Rift boss room transitions (Island Y <= 400 <-> SnowmanRoom / KrampusRoom Y > 400)
+        if dist > 80 and actualPos and expectedPos and actualPos.Z > 15000 and expectedPos.Z > 15000 then
+            if (actualPos.Y > 400) ~= (expectedPos.Y > 400) then
+                return true
+            end
         end
         if dist > 120 and actualPos then
             local nearHearthSpawn = (actualPos - HEARTHVALE_SPAWN_POS).Magnitude <= 145
