@@ -4765,8 +4765,9 @@ do (function()
 
         local inBossRm = isInBossRoom(hrp.Position)
 
-        -- Priority 1: Built-in Auto Warmup (skipped if wearing Warm Cape or inside a Boss Room)
-        if not XS.wearingWarmCape and not inBossRm and XS.warmthPct <= 30 then
+        -- Priority 1: Built-in Auto Warmup (triggers whenever warmth actually drops <= 30% outside a Boss Room;
+        -- White Fur Cape slows cold drain rather than giving 100% immunity, so never skip warmup if warmth <= 30%!)
+        if not inBossRm and XS.warmthPct <= 30 then
             local wp, wd = findNearestWarmSource(hrp.Position)
             if wp then
                 XS.busy = true

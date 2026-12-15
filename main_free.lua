@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.9",
+    Version       = "3.0",
     Edition       = "Free", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = false,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.9",
+    version = "3.0",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -17696,8 +17696,9 @@ do (function()
 
         local inBossRm = isInBossRoom(hrp.Position)
 
-        -- Priority 1: Built-in Auto Warmup (skipped if wearing Warm Cape or inside a Boss Room)
-        if not XS.wearingWarmCape and not inBossRm and XS.warmthPct <= 30 then
+        -- Priority 1: Built-in Auto Warmup (triggers whenever warmth actually drops <= 30% outside a Boss Room;
+        -- White Fur Cape slows cold drain rather than giving 100% immunity, so never skip warmup if warmth <= 30%!)
+        if not inBossRm and XS.warmthPct <= 30 then
             local wp, wd = findNearestWarmSource(hrp.Position)
             if wp then
                 XS.busy = true
@@ -24358,7 +24359,7 @@ do
                     local mins = math.floor((xs.timeLeftSec or 0) / 60)
                     local secs = (xs.timeLeftSec or 0) % 60
                     local modeTag = xs.isRed and "Red Rift" or "Snow Rift"
-                    local capeTag = xs.wearingWarmCape and "Cape ON" or ("Warmth " .. tostring(xs.warmthPct or 100) .. "%")
+                    local capeTag = ("Warmth %d%%%s"):format(xs.warmthPct or 100, xs.wearingWarmCape and " · Cape" or "")
                     ui.lblXmasRift:SetText(("%s (%02d:%02d) | %s | Candy: %d"):format(modeTag, mins, secs, capeTag, xs.candyCount or 0))
                 else
                     ui.lblXmasRift:SetText(("Overworld | Keys: %d | Candy: %d"):format(xs.keysCount or 0, xs.candyCount or 0))

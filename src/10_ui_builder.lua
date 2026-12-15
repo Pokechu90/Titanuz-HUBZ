@@ -1895,7 +1895,7 @@ do
                     local mins = math.floor((xs.timeLeftSec or 0) / 60)
                     local secs = (xs.timeLeftSec or 0) % 60
                     local modeTag = xs.isRed and "Red Rift" or "Snow Rift"
-                    local capeTag = xs.wearingWarmCape and "Cape ON" or ("Warmth " .. tostring(xs.warmthPct or 100) .. "%")
+                    local capeTag = ("Warmth %d%%%s"):format(xs.warmthPct or 100, xs.wearingWarmCape and " · Cape" or "")
                     ui.lblXmasRift:SetText(("%s (%02d:%02d) | %s | Candy: %d"):format(modeTag, mins, secs, capeTag, xs.candyCount or 0))
                 else
                     ui.lblXmasRift:SetText(("Overworld | Keys: %d | Candy: %d"):format(xs.keysCount or 0, xs.candyCount or 0))
