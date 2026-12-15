@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.8",
+    Version       = "2.9",
     Edition       = "Free", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = false,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.8",
+    version = "2.9",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -17163,14 +17163,24 @@ do (function()
             notify("Christmas", "Couldn't open portal here. Retrying shortly.", 3.5)
             return false
         end
-        task.wait(0.35)
+        -- Wait until START button is ready (isOwner) and keep firing Start every 1.0s until state == "going" (Start hidden)
+        local startFrame = grp and grp:FindFirstChild("Start")
+        local tStart = os.clock()
         XS.status = "Starting Snow Rift..."
-        pcall(function() riftRem:FireServer("Start") end)
-        task.wait(3.5)
-        if not isInSnowRift() and grp and grp.Visible then
-            -- Retry Start once if teleport didn't fire
-            pcall(function() riftRem:FireServer("Start") end)
-            task.wait(1.5)
+        while isAliveEpoch() and not isInSnowRift() and (os.clock() - tStart) < 12.0 do
+            if not (grp and grp.Visible) then break end
+            if startFrame and not startFrame.Visible then
+                -- state == "going" (already teleporting!)
+                XS.status = "Teleporting to Snow Rift..."
+                task.wait(0.4)
+            else
+                pcall(function() riftRem:FireServer("Start") end)
+                if startFrame and type(firesignal) == "function" then
+                    local btn = startFrame:FindFirstChildWhichIsA("TextButton", true)
+                    if btn then pcall(firesignal, btn.Activated) end
+                end
+                task.wait(1.0)
+            end
         end
         XS.busy = false
         return true
@@ -17584,7 +17594,35 @@ do (function()
                 return
             end
 
-            -- 2. Auto Open & Enter Snow Rift immediately once keys >= Min Keys (Full Auto)
+            -- 2. If a Snow Rift portal group is ALREADY open and we are owner (Start button visible), press Start immediately!
+            local pgR = LocalPlayer:FindFirstChild("PlayerGui")
+            local riftGui = pgR and pgR:FindFirstChild("XmasRiftK0712zt")
+            local grpR = riftGui and riftGui:FindFirstChild("Group")
+            local startR = grpR and grpR:FindFirstChild("Start")
+            if grpR and grpR.Visible then
+                if startR and startR.Visible then
+                    local riftRem = getAddonRemote("XmasRiftK0712zt")
+                    if riftRem and riftRem:IsA("RemoteEvent") then
+                        if type(ClientCtx.queueReexecOnTeleport) == "function" then
+                            pcall(ClientCtx.queueReexecOnTeleport, true)
+                        end
+                        XS.status = "Starting open Snow Rift..."
+                        pcall(function() riftRem:FireServer("Start") end)
+                        if type(firesignal) == "function" then
+                            local btn = startR:FindFirstChildWhichIsA("TextButton", true)
+                            if btn then pcall(firesignal, btn.Activated) end
+                        end
+                    end
+                    task.wait(1.0)
+                    return
+                else
+                    XS.status = "Teleporting to Snow Rift..."
+                    task.wait(0.5)
+                    return
+                end
+            end
+
+            -- 2b. Auto Open & Enter Snow Rift immediately once keys >= Min Keys (Full Auto)
             local minKeys = math.clamp(tonumber(xmas.targetKeys) or 1, 1, 10)
             if wantCycle and XS.keysCount >= minKeys then
                 xmasKeyGoalNotified = false
