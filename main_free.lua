@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.5",
+    Version       = "2.6",
     Edition       = "Free", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = false,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.5",
+    version = "2.6",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -581,6 +581,7 @@ local S = {
         riftDropFocus      = "All Mobs", -- All Mobs | Cape Drops (Pelt + Wick) | Frostbitten Pelt | Ember Wick | Bosses Only
         autoKrampus        = true,
         autoCoalgrin       = true,
+        autoDodgeAoE       = true,
         autoSnowCotton     = false,
         autoCraftCape      = false,
         autoWarmup         = true,
@@ -4575,6 +4576,37 @@ do (function()
             or CombatState.holdCF
         if not destCF then return end
 
+        -- Auto Dodge Krampus/Coalgrin Red Circle AoE (Coal / Slam Telegraphs):
+        -- Keep hitting until ~0.35s before detonation (~75-85% full), then step outside radius + 6st and return.
+        if S.xmas and S.xmas.autoDodgeAoE ~= false and type(CombatState.xmasTelegraphs) == "table" and #CombatState.xmasTelegraphs > 0 then
+            local srvNow = Workspace:GetServerTimeNow()
+            local dp = destCF.Position
+            local dodgePos = nil
+            for i = #CombatState.xmasTelegraphs, 1, -1 do
+                local tg = CombatState.xmasTelegraphs[i]
+                if srvNow > (tg.detonateAt + 0.18) then
+                    table.remove(CombatState.xmasTelegraphs, i)
+                elseif srvNow >= (tg.detonateAt - 0.38) then
+                    local dx = dp.X - tg.pos.X
+                    local dz = dp.Z - tg.pos.Z
+                    local flatDist = math.sqrt(dx * dx + dz * dz)
+                    local safeR = (tg.r or 12) + 5.5
+                    if flatDist < safeR then
+                        local dirX, dirZ = 1, 0
+                        if flatDist > 0.2 then
+                            dirX, dirZ = dx / flatDist, dz / flatDist
+                        end
+                        dodgePos = Vector3.new(tg.pos.X + dirX * (safeR + 1.5), dp.Y - 3, tg.pos.Z + dirZ * (safeR + 1.5))
+                        break
+                    end
+                end
+            end
+            if dodgePos then
+                local rot = destCF - destCF.Position
+                destCF = CFrame.new(dodgePos) * rot
+            end
+        end
+
         if S.farm.movementGuard and not armCombatMovementGuard() then return end
 
         local nowRender = os.clock()
@@ -5123,6 +5155,39 @@ do (function()
             fireCombatRotation(target)
         end
         task.wait(math.clamp(tonumber(S.farm.fastM1Rate) or 0.14, 0.05, 0.5))
+    end)
+
+    -- Hook XmasBossK0812b telegraph events (Coal / Slam circles) for precision pre-detonation dodge
+    CombatState.xmasTelegraphs = {}
+    task.spawn(function()
+        local rem = getAddonRemote("XmasBossK0812b")
+        if not rem and ReplicatedStorage then
+            local ea = ReplicatedStorage:FindFirstChild("EldforgeAddons")
+            local rems = ea and ea:FindFirstChild("Remotes")
+            rem = rems and rems:WaitForChild("XmasBossK0812b", 15)
+        end
+        if rem and rem:IsA("RemoteEvent") then
+            regConn(rem.OnClientEvent:Connect(function(tag, kind, v1)
+                if not isAliveEpoch() or tag ~= "fx" or type(v1) ~= "table" then return end
+                local srvNow = Workspace:GetServerTimeNow()
+                if kind == "coal" and type(v1.pts) == "table" then
+                    local r = tonumber(v1.r) or 9
+                    local detAt = tonumber(v1.ti) or (srvNow + 1.3)
+                    for _, pt in ipairs(v1.pts) do
+                        if typeof(pt) == "Vector3" then
+                            table.insert(CombatState.xmasTelegraphs, { pos = pt, r = r, detonateAt = detAt })
+                        end
+                    end
+                elseif kind == "tele" and typeof(v1.c) == "Vector3" then
+                    local r = tonumber(v1.r) or 16
+                    local dur = tonumber(v1.t) or 0.9
+                    table.insert(CombatState.xmasTelegraphs, { pos = v1.c, r = r, detonateAt = srvNow + dur })
+                end
+                while #CombatState.xmasTelegraphs > 32 do
+                    table.remove(CombatState.xmasTelegraphs, 1)
+                end
+            end))
+        end
     end)
 
     -- Unified combat step helper shared by BOTH MobFarm (02), AutoStoryQuest (06), AND KaitunMining (06)
@@ -17379,6 +17444,35 @@ do (function()
             end
         end
 
+        -- Priority 2b: Auto Wake Coalgrin (glide to RedBossSpawnK0812b / mission snowman marker to wake him)
+        if xmas.autoCoalgrin and not XS.coalgrinAlive and not XS.krampusBossAlive then
+            local missionActive = tostring(Workspace:GetAttribute("XmasRiftMissionK0812zn") or "") == "active"
+            if (missionActive or XS.isRed) and (os.clock() - (XS._lastCoalgrinWakeAt or 0)) >= 25 then
+                local wakePos = nil
+                for _, inst in ipairs(Workspace:GetDescendants()) do
+                    if inst.Name == "RedBossSpawnK0812b" or inst:GetAttribute("RedBossSpawnK0812b") == true then
+                        local p = getObjPos(inst)
+                        if p and p.Z > 15000 then
+                            wakePos = p
+                            break
+                        end
+                    end
+                end
+                if wakePos and (hrp.Position - wakePos).Magnitude > 30 then
+                    XS._lastCoalgrinWakeAt = os.clock()
+                    XS.busy = true
+                    XS.status = ("Waking Coalgrin (%.0fm)..."):format((hrp.Position - wakePos).Magnitude)
+                    if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                    moveToCFrame(CFrame.new(wakePos.X, wakePos.Y + 4, wakePos.Z), false, function()
+                        return isAliveEpoch() and xmas.autoCoalgrin and not isGuardPaused()
+                    end)
+                    task.wait(1.2)
+                    XS.busy = false
+                    return
+                end
+            end
+        end
+
         -- Priority 3: Auto Craft White Fur Cape at IslandB Anvil once ready
         if xmas.autoCraftCape and not XS.hasWarmCape and XS.cottonCount >= 12 and XS.peltCount >= 4 and XS.wickCount >= 2 then
             ClientCtx.craftWhiteFurCapeNow()
@@ -23567,8 +23661,13 @@ do
         })
         gbKrampus:AddToggle("XmasAutoCoalgrin", {
             Text = "Auto Coalgrin", Default = S.xmas.autoCoalgrin,
-            Tooltip = "Focuses Coalgrin first whenever he spawns in Red Rifts or missions.",
+            Tooltip = "Automatically wakes Coalgrin at RedBossSpawn and focuses him first.",
             Callback = function(v) S.xmas.autoCoalgrin = v end,
+        })
+        gbKrampus:AddToggle("XmasAutoDodgeAoE", {
+            Text = "Auto Dodge Boss AoE", Default = S.xmas.autoDodgeAoE,
+            Tooltip = "Steps out of Krampus Coal / Slam red telegraph circles ~0.35s before detonation, then snaps back.",
+            Callback = function(v) S.xmas.autoDodgeAoE = v end,
         })
         gbKrampus:AddToggle("XmasKrampusAlert", {
             Text = "Gate Alert", Default = S.xmas.krampusAlert,

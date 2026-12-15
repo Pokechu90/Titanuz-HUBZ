@@ -4592,6 +4592,35 @@ do (function()
             end
         end
 
+        -- Priority 2b: Auto Wake Coalgrin (glide to RedBossSpawnK0812b / mission snowman marker to wake him)
+        if xmas.autoCoalgrin and not XS.coalgrinAlive and not XS.krampusBossAlive then
+            local missionActive = tostring(Workspace:GetAttribute("XmasRiftMissionK0812zn") or "") == "active"
+            if (missionActive or XS.isRed) and (os.clock() - (XS._lastCoalgrinWakeAt or 0)) >= 25 then
+                local wakePos = nil
+                for _, inst in ipairs(Workspace:GetDescendants()) do
+                    if inst.Name == "RedBossSpawnK0812b" or inst:GetAttribute("RedBossSpawnK0812b") == true then
+                        local p = getObjPos(inst)
+                        if p and p.Z > 15000 then
+                            wakePos = p
+                            break
+                        end
+                    end
+                end
+                if wakePos and (hrp.Position - wakePos).Magnitude > 30 then
+                    XS._lastCoalgrinWakeAt = os.clock()
+                    XS.busy = true
+                    XS.status = ("Waking Coalgrin (%.0fm)..."):format((hrp.Position - wakePos).Magnitude)
+                    if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
+                    moveToCFrame(CFrame.new(wakePos.X, wakePos.Y + 4, wakePos.Z), false, function()
+                        return isAliveEpoch() and xmas.autoCoalgrin and not isGuardPaused()
+                    end)
+                    task.wait(1.2)
+                    XS.busy = false
+                    return
+                end
+            end
+        end
+
         -- Priority 3: Auto Craft White Fur Cape at IslandB Anvil once ready
         if xmas.autoCraftCape and not XS.hasWarmCape and XS.cottonCount >= 12 and XS.peltCount >= 4 and XS.wickCount >= 2 then
             ClientCtx.craftWhiteFurCapeNow()

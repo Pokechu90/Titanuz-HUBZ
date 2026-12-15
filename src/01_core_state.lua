@@ -271,7 +271,7 @@ do
 end
 
 local ClientCtx = {
-    Version       = "2.5",
+    Version       = "2.6",
     Edition       = "Premium", -- "Premium" (main.lua) | "Free" (main_free.lua)
     AllowInstaKill = true,
     Epoch         = EPOCH,
@@ -386,7 +386,7 @@ end
 -- STATE TABLE (S)
 -- ============================================================================
 local S = {
-    version = "2.5",
+    version = "2.6",
     farm = {
         enabled        = false,
         mode           = "Nearest Mob", -- Nearest Mob | Specific Mob | Selected Zone | Bosses Only | Guild Hunt / Bounty
@@ -581,6 +581,7 @@ local S = {
         riftDropFocus      = "All Mobs", -- All Mobs | Cape Drops (Pelt + Wick) | Frostbitten Pelt | Ember Wick | Bosses Only
         autoKrampus        = true,
         autoCoalgrin       = true,
+        autoDodgeAoE       = true,
         autoSnowCotton     = false,
         autoCraftCape      = false,
         autoWarmup         = true,

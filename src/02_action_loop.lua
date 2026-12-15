@@ -1712,6 +1712,37 @@ do (function()
             or CombatState.holdCF
         if not destCF then return end
 
+        -- Auto Dodge Krampus/Coalgrin Red Circle AoE (Coal / Slam Telegraphs):
+        -- Keep hitting until ~0.35s before detonation (~75-85% full), then step outside radius + 6st and return.
+        if S.xmas and S.xmas.autoDodgeAoE ~= false and type(CombatState.xmasTelegraphs) == "table" and #CombatState.xmasTelegraphs > 0 then
+            local srvNow = Workspace:GetServerTimeNow()
+            local dp = destCF.Position
+            local dodgePos = nil
+            for i = #CombatState.xmasTelegraphs, 1, -1 do
+                local tg = CombatState.xmasTelegraphs[i]
+                if srvNow > (tg.detonateAt + 0.18) then
+                    table.remove(CombatState.xmasTelegraphs, i)
+                elseif srvNow >= (tg.detonateAt - 0.38) then
+                    local dx = dp.X - tg.pos.X
+                    local dz = dp.Z - tg.pos.Z
+                    local flatDist = math.sqrt(dx * dx + dz * dz)
+                    local safeR = (tg.r or 12) + 5.5
+                    if flatDist < safeR then
+                        local dirX, dirZ = 1, 0
+                        if flatDist > 0.2 then
+                            dirX, dirZ = dx / flatDist, dz / flatDist
+                        end
+                        dodgePos = Vector3.new(tg.pos.X + dirX * (safeR + 1.5), dp.Y - 3, tg.pos.Z + dirZ * (safeR + 1.5))
+                        break
+                    end
+                end
+            end
+            if dodgePos then
+                local rot = destCF - destCF.Position
+                destCF = CFrame.new(dodgePos) * rot
+            end
+        end
+
         if S.farm.movementGuard and not armCombatMovementGuard() then return end
 
         local nowRender = os.clock()
@@ -2260,6 +2291,39 @@ do (function()
             fireCombatRotation(target)
         end
         task.wait(math.clamp(tonumber(S.farm.fastM1Rate) or 0.14, 0.05, 0.5))
+    end)
+
+    -- Hook XmasBossK0812b telegraph events (Coal / Slam circles) for precision pre-detonation dodge
+    CombatState.xmasTelegraphs = {}
+    task.spawn(function()
+        local rem = getAddonRemote("XmasBossK0812b")
+        if not rem and ReplicatedStorage then
+            local ea = ReplicatedStorage:FindFirstChild("EldforgeAddons")
+            local rems = ea and ea:FindFirstChild("Remotes")
+            rem = rems and rems:WaitForChild("XmasBossK0812b", 15)
+        end
+        if rem and rem:IsA("RemoteEvent") then
+            regConn(rem.OnClientEvent:Connect(function(tag, kind, v1)
+                if not isAliveEpoch() or tag ~= "fx" or type(v1) ~= "table" then return end
+                local srvNow = Workspace:GetServerTimeNow()
+                if kind == "coal" and type(v1.pts) == "table" then
+                    local r = tonumber(v1.r) or 9
+                    local detAt = tonumber(v1.ti) or (srvNow + 1.3)
+                    for _, pt in ipairs(v1.pts) do
+                        if typeof(pt) == "Vector3" then
+                            table.insert(CombatState.xmasTelegraphs, { pos = pt, r = r, detonateAt = detAt })
+                        end
+                    end
+                elseif kind == "tele" and typeof(v1.c) == "Vector3" then
+                    local r = tonumber(v1.r) or 16
+                    local dur = tonumber(v1.t) or 0.9
+                    table.insert(CombatState.xmasTelegraphs, { pos = v1.c, r = r, detonateAt = srvNow + dur })
+                end
+                while #CombatState.xmasTelegraphs > 32 do
+                    table.remove(CombatState.xmasTelegraphs, 1)
+                end
+            end))
+        end
     end)
 
     -- Unified combat step helper shared by BOTH MobFarm (02), AutoStoryQuest (06), AND KaitunMining (06)

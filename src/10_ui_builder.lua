@@ -1591,8 +1591,13 @@ do
         })
         gbKrampus:AddToggle("XmasAutoCoalgrin", {
             Text = "Auto Coalgrin", Default = S.xmas.autoCoalgrin,
-            Tooltip = "Focuses Coalgrin first whenever he spawns in Red Rifts or missions.",
+            Tooltip = "Automatically wakes Coalgrin at RedBossSpawn and focuses him first.",
             Callback = function(v) S.xmas.autoCoalgrin = v end,
+        })
+        gbKrampus:AddToggle("XmasAutoDodgeAoE", {
+            Text = "Auto Dodge Boss AoE", Default = S.xmas.autoDodgeAoE,
+            Tooltip = "Steps out of Krampus Coal / Slam red telegraph circles ~0.35s before detonation, then snaps back.",
+            Callback = function(v) S.xmas.autoDodgeAoE = v end,
         })
         gbKrampus:AddToggle("XmasKrampusAlert", {
             Text = "Gate Alert", Default = S.xmas.krampusAlert,
