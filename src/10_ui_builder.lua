@@ -1472,7 +1472,7 @@ do
 
         gbLeft:AddToggle("XmasAutoCycle", {
             Text = "Full Auto Christmas AFK", Default = S.xmas.autoCycle,
-            Tooltip = "24/7 loop: Keys (< Min Keys) -> Surface & Enter Rift -> Auto-Equip Cape -> Coalgrin -> Krampus -> Mobs. Auto-enables InstaKill, Auto Respawn, Re-Execute & Auto Slot.",
+            Tooltip = "24/7 loop: Keys (< Min Keys) -> Surface & Enter Rift -> Auto-Equip Cape -> Krampus -> Mobs (enable Auto Coalgrin separately for Juniper Quest & Coalgrin). Auto-enables InstaKill, Auto Respawn, Re-Execute & Auto Slot.",
             Callback = function(v)
                 S.xmas.autoCycle = v
                 if v and type(ClientCtx.resetCombatMovement) == "function" then ClientCtx.resetCombatMovement() end

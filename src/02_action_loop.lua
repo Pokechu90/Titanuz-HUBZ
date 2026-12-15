@@ -661,12 +661,12 @@ do (function()
                     local dist = mPos and (mPos - myPos).Magnitude or math.huge
                     local isPriorityRiftBoss = inSnowRift and xmasCfg and (
                         ((xmasCfg.autoCycle or xmasCfg.autoKrampus) and isKrampus)
-                        or ((xmasCfg.autoCycle or xmasCfg.autoCoalgrin) and isCoalgrin)
+                        or (xmasCfg.autoCoalgrin == true and isCoalgrin)
                     ) or false
                     local isRiftPriority = false
-                    -- Always prioritize Golden Lantern carrier mob (verified attr: KeyCarrierK0812e == true) anywhere in Snow Rift!
+                    -- Prioritize Golden Lantern carrier mob (verified attr: KeyCarrierK0812e == true) only when Auto Coalgrin is enabled
                     local isLanternCarrier = false
-                    if inSnowRift then
+                    if inSnowRift and xmasCfg and xmasCfg.autoCoalgrin == true then
                         if mob:GetAttribute("KeyCarrierK0812e") == true or mob:GetAttribute("LanternBearer") == true or mob:GetAttribute("KeyCarrier") == true or mob:GetAttribute("GoldenLantern") == true then
                             isLanternCarrier = true
                         elseif mob:FindFirstChild("GoldenLantern", true) or mob:FindFirstChild("KeyLantern", true) then

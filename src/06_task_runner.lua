@@ -4482,7 +4482,7 @@ do (function()
                 XS.status = "Picking up Snowman Door Key..."
                 if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                 moveToCFrame(CFrame.new(keyPos.X, keyPos.Y + 3, keyPos.Z), false, function()
-                    return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                    return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                 end)
                 if keyPP and keyPP.Parent and keyPP.Enabled then
                     triggerPrompt(keyPP, math.min(math.max(tonumber(keyPP.HoldDuration) or 0.4, 0.2), 2.0))
@@ -4509,7 +4509,7 @@ do (function()
                         XS.busy = true
                         XS.status = "Accepting Juniper's Key Quest..."
                         moveToCFrame(CFrame.new(jp.X, jp.Y + 3, jp.Z), false, function()
-                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                            return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                         end)
                         XS.busy = false
                     end
@@ -4588,7 +4588,7 @@ do (function()
                     XS.status = ("Juniper: Saving Lost Elf (%.0fm)"):format(bestD)
                     if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                     local ok = moveToCFrame(CFrame.new(bestPos.X, bestPos.Y + 3, bestPos.Z), false, function()
-                        return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                     end)
                     if ok and bestPP.Parent and bestPP.Enabled then
                         triggerPrompt(bestPP, math.min(math.max(tonumber(bestPP.HoldDuration) or 1.0, 0.35), 3.0))
@@ -4624,7 +4624,7 @@ do (function()
                     XS.status = "Juniper: Calming Bone Reindeer..."
                     if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                     local ok = moveToCFrame(CFrame.new(calmPos.X, calmPos.Y + 3, calmPos.Z), false, function()
-                        return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                     end)
                     if ok and calmPP.Parent and calmPP.Enabled then
                         triggerPrompt(calmPP, math.min(math.max(tonumber(calmPP.HoldDuration) or 2.0, 0.5), 3.5))
@@ -4637,7 +4637,7 @@ do (function()
                     XS.status = ("Juniper: Reindeer Track (%.0fm)"):format(hoofD)
                     if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                     moveToCFrame(CFrame.new(hoofPos.X, hoofPos.Y + 3, hoofPos.Z), false, function()
-                        return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                        return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                     end)
                     elfVisitedHooves[hoofInst] = true
                     task.wait(0.4)
@@ -4666,7 +4666,7 @@ do (function()
                         XS.status = "Juniper: Opening real Jingle Present!"
                         if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                         local ok = moveToCFrame(CFrame.new(realPos.X, realPos.Y + 3, realPos.Z), false, function()
-                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                            return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                         end)
                         if ok and bestPP.Parent and bestPP.Enabled then
                             triggerPrompt(bestPP, math.min(math.max(tonumber(bestPP.HoldDuration) or 1.0, 0.35), 2.5))
@@ -4689,7 +4689,7 @@ do (function()
                         XS.status = "Juniper: Listening for Jingle Present..."
                         if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                         moveToCFrame(CFrame.new(firstPos.X, firstPos.Y + 4, firstPos.Z), false, function()
-                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                            return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                         end)
                         task.wait(2.2)
                         XS.busy = false
@@ -4717,7 +4717,7 @@ do (function()
                         XS.status = "Juniper: Moving to Bell Towers..."
                         if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                         moveToCFrame(CFrame.new(center.X, center.Y + 5, center.Z), false, function()
-                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                            return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                         end)
                         XS.busy = false
                         return true
@@ -4737,7 +4737,7 @@ do (function()
                             if bestB and bestB.pp.Parent and bestB.pp.Enabled then
                                 XS.status = ("Juniper: Ringing Bell %d/%d"):format(idx, #seq)
                                 moveToCFrame(CFrame.new(bestB.pos.X, bestB.pos.Y + 3, bestB.pos.Z), false, function()
-                                    return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                                    return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                                 end, true)
                                 triggerPrompt(bestB.pp, math.min(math.max(tonumber(bestB.pp.HoldDuration) or 0.5, 0.25), 2.0))
                                 task.wait(0.35)
@@ -4769,7 +4769,7 @@ do (function()
                         XS.status = "Juniper: Escorting Fennick's Sleigh..."
                         if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                         moveToCFrame(CFrame.new(sleighPos.X, sleighPos.Y + 3, sleighPos.Z), false, function()
-                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                            return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                         end, true)
                         XS.busy = false
                         return true
@@ -5218,8 +5218,8 @@ do (function()
             end
         end
 
-        -- Priority 3: Auto Coalgrin (Dual-Gate: Red Rift RedBossSpawn + Normal Rift Frozen Door / SnowmanRoom)
-        local wantCoalgrin = wantCycle or (xmas.autoCoalgrin == true)
+        -- Priority 3: Auto Coalgrin (controlled explicitly by Auto Coalgrin toggle even when Full Auto is ON)
+        local wantCoalgrin = (xmas.autoCoalgrin == true)
         if wantCoalgrin then
             -- If Coalgrin is ALREADY alive (woken by us or another player), fight immediately so we never miss 3% ContribMin!
             if XS.coalgrinAlive then
@@ -5242,7 +5242,7 @@ do (function()
                         XS.busy = true
                         XS.status = "Waking Coalgrin in SnowmanRoom..."
                         moveToCFrame(CFrame.new(snowCenter.X, snowCenter.Y + 4, snowCenter.Z), false, function()
-                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                            return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                         end, true)
                         task.wait(2.5)
                         XS.busy = false
@@ -5263,10 +5263,10 @@ do (function()
                         XS.status = ("Waking Red Rift Coalgrin (%.0fm)..."):format((hrp.Position - wakePos).Magnitude)
                         if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                         moveToCFrame(CFrame.new(wakePos.X, wakePos.Y + 4, wakePos.Z), false, function()
-                            return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                            return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                         end)
                         local wt = os.clock()
-                        while isAliveEpoch() and wantCoalgrin and not isGuardPaused() and (os.clock() - wt) < 5.5 do
+                        while isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused() and (os.clock() - wt) < 5.5 do
                             XS.status = "Waiting Coalgrin wake..."
                             local mfW = Workspace:FindFirstChild("Mobs")
                             local spawned = false
@@ -5303,7 +5303,7 @@ do (function()
                             XS.status = isUnlocked and "Entering Frozen Door..." or "Unlocking Frozen Door..."
                             if type(ClientCtx.clearCombatHold) == "function" then pcall(ClientCtx.clearCombatHold) end
                             local okD = moveToCFrame(CFrame.new(doorPos.X, doorPos.Y + 3, doorPos.Z), false, function()
-                                return isAliveEpoch() and wantCoalgrin and not isGuardPaused()
+                                return isAliveEpoch() and (S.xmas and S.xmas.autoCoalgrin == true) and not isGuardPaused()
                             end)
                             if okD and doorPP and doorPP.Parent and doorPP.Enabled then
                                 triggerPrompt(doorPP, math.min(math.max(tonumber(doorPP.HoldDuration) or 0.5, 0.3), 2.5))
