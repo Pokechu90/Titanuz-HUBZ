@@ -32,7 +32,10 @@ local function checkKey(key)
     if not Junkie then return false, "Key system unavailable" end
     Junkie.script_id = "49842"
     local ok, res = pcall(function() return Junkie.check_key(key) end)
-    if ok and type(res) == "table" and res.valid then return true end
+    if ok and type(res) == "table" and res.valid then
+        if not res.is_premium then return false, "This key is not premium. You need a premium key for this version." end
+        return true
+    end
     return false, (type(res) == "table" and res.error) or tostring(res)
 end
 
