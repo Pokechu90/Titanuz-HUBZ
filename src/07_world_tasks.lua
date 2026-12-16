@@ -1,6 +1,7 @@
 -- ============================================================================
 -- TITANUS — 07 WORLD TASKS & NAVIGATION
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD

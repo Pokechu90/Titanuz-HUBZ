@@ -1,8 +1,119 @@
 -- ============================================================================
+-- TITANUS — 00 GAME REGISTRY & DETECTION
+-- ============================================================================
+-- Detects the current game and stores it for all modules to reference.
+-- Add new games here: PlaceId → game key.
+
+local GameRegistry = {}
+GameRegistry.__index = GameRegistry
+
+local PLACE_MAP = {
+    -- Eld Forge (original game)
+    ["102667004801396"] = "eldforge",
+    -- Rivals (FPS by Nosniy Games)
+    ["17625359962"]     = "rivals",
+    -- Death Ball (deflection PvP by Small World Games)
+    ["5166944221"]      = "deathball",
+    -- Knife Duels
+    ["9641502068"]      = "knife_duels",
+    -- Link Start (placeholder — fill PlaceId when known)
+    -- ["PLACEID_HERE"] = "link_start",
+    -- Get to Area 51 (placeholder — fill PlaceId when known)
+    -- ["PLACEID_HERE"] = "area51",
+}
+
+local GAME_ID_MAP = {
+    ["9256885673"] = "eldforge",
+}
+
+local GAME_INFO = {
+    eldforge = {
+        Name        = "Eld Forge",
+        ShortName   = "EldForge",
+        HasLegacy   = true,
+    },
+    rivals = {
+        Name        = "Rivals",
+        ShortName   = "Rivals",
+        HasLegacy   = false,
+    },
+    deathball = {
+        Name        = "Death Ball",
+        ShortName   = "DeathBall",
+        HasLegacy   = false,
+    },
+    knife_duels = {
+        Name        = "Knife Duels",
+        ShortName   = "KnifeDuels",
+        HasLegacy   = false,
+    },
+    link_start = {
+        Name        = "Link Start",
+        ShortName   = "LinkStart",
+        HasLegacy   = false,
+    },
+    area51 = {
+        Name        = "Get to Area 51",
+        ShortName   = "Area51",
+        HasLegacy   = false,
+    },
+}
+
+local detected = PLACE_MAP[tostring(game.PlaceId)]
+                  or GAME_ID_MAP[tostring(game.GameId)]
+                  or "unknown"
+
+local info = GAME_INFO[detected] or {
+    Name      = "Unknown Game",
+    ShortName = "Unknown",
+    HasLegacy = false,
+}
+
+GameRegistry.CurrentGame   = detected
+GameRegistry.GameName      = info.Name
+GameRegistry.GameShortName = info.ShortName
+GameRegistry.HasLegacy     = info.HasLegacy
+GameRegistry.IsSupported   = (detected ~= "unknown")
+GameRegistry.PlaceId       = tostring(game.PlaceId)
+GameRegistry.GameId        = tostring(game.GameId)
+GameRegistry.Info          = GAME_INFO
+GameRegistry.PlaceMap      = PLACE_MAP
+
+function GameRegistry:IsGame(key)
+    return self.CurrentGame == key
+end
+
+function GameRegistry:IsAnyOf(...)
+    for _, key in ipairs({...}) do
+        if self.CurrentGame == key then return true end
+    end
+    return false
+end
+
+function GameRegistry:AddGame(placeId, key, name)
+    PLACE_MAP[tostring(placeId)] = key
+    GAME_INFO[key] = { Name = name, ShortName = name:gsub("%s+", ""), HasLegacy = false }
+end
+
+-- Export globally so all modules can read it
+if type(getgenv) == "function" then
+    getgenv().TitanusGame = GameRegistry
+else
+    _G.TitanusGame = GameRegistry
+end
+
+-- Announce
+local tag = GameRegistry.IsSupported
+    and ("[Titanus] Detected game: %s (PlaceId %s)"):format(GameRegistry.GameName, GameRegistry.PlaceId)
+    or  ("[Titanus] Unknown game (PlaceId %s / GameId %s) — universal features only"):format(GameRegistry.PlaceId, GameRegistry.GameId)
+print(tag)
+
+-- ============================================================================
 -- TITANUS — 01 CORE STATE, LOADER, THEMES, GLIDE ENGINE & DATA
 -- ============================================================================
-if not ((tostring(game.GameId) == "9256885673") or (tostring(game.PlaceId) == "102667004801396")) then
-    warn(("[Titanus Eldforge] Unexpected GameId/PlaceId (%s / %s); proceeding cautiously."):format(tostring(game.GameId), tostring(game.PlaceId)))
+-- Game detection handled by 00_game_registry.lua → TitanusGame global
+if TitanusGame and not TitanusGame:IsGame("eldforge") and not TitanusGame.IsSupported then
+    warn(("[Titanus] Unknown game (PlaceId %s / GameId %s); universal features only."):format(tostring(game.PlaceId), tostring(game.GameId)))
 end
 
 -- Remove the previous standalone experiment before loading the new full hub.
@@ -2974,6 +3085,7 @@ ClientCtx.triggerPrompt  = triggerPrompt
 -- ============================================================================
 -- TITANUS — 02 ACTION LOOP, TARGETING & SKILLS
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
@@ -6631,6 +6743,7 @@ end)() end
 
 -- 03 ANIMATION CATALOG & TELEMETRY
 -- Structured event logging and JSON export helpers.
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
 	local S = ClientCtx.S
 	local PE = {
@@ -8635,6 +8748,7 @@ end)() end
 
 -- 04 TIMING RUNTIME, PROJECTILE TTC, 3D HITBOX ENGINE & LIVE NOTIFICATIONS
 -- Smart ping-compensated Auto Parry runtime for Eldforge.
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
 	local S, PE = ClientCtx.S, ClientCtx.PE
 	local isAliveEpoch, regConn, regCleanup, spawnLoop =
@@ -12228,6 +12342,7 @@ end)() end
 -- ============================================================================
 -- TITANUS — 05 TARGET TRACKING & PROGRESSION
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do
     local S              = ClientCtx.S
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -13043,6 +13158,7 @@ end
 -- ============================================================================
 -- TITANUS — 06 TASK RUNNER, BOARDS & GATHERING
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
     local S                  = ClientCtx.S
     local ELD                = ClientCtx.ELD
@@ -18974,6 +19090,7 @@ end)() end
 -- ============================================================================
 -- TITANUS — 07 WORLD TASKS & NAVIGATION
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
@@ -19325,6 +19442,7 @@ end
 -- ============================================================================
 -- TITANUS — 08 CHARACTER STATE, RUNTIME GUARDS & OVERLAY
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
@@ -21582,6 +21700,7 @@ end)() end
 -- ============================================================================
 -- TITANUS — 09 SESSION, WEBHOOK, RADAR HUD & CLEANUP
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
@@ -23121,6 +23240,7 @@ end
 -- ============================================================================
 -- TITANUS — 10 UI BUILDER (OBSIDIAN-PLATINUM MODULES & LEGACY CONFIG COMPATIBILITY)
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do
     _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
     if type(setthreadidentity) == "function" then
@@ -25221,5 +25341,1697 @@ do
     if not okUI then
         _G.__ClientUIErr = tostring(errUI)
         warn("[Eldforge UI Error] " .. tostring(errUI))
+    end
+end
+
+-- ============================================================================
+-- TITANUS — 11 UNIVERSAL FEATURES (all games)
+-- ============================================================================
+-- Player ESP, Speed, Jump, Fly, Noclip, Infinite Jump, Fullbright
+-- These run on any game, not just Eldforge.
+
+if TitanusGame and TitanusGame:IsGame("eldforge") then return end
+
+do (function()
+    if not ClientCtx or ClientCtx.Unloaded then return end
+
+    local Players       = game:GetService("Players")
+    local RunService    = game:GetService("RunService")
+    local UserInputService = game:GetService("UserInputService")
+    local Lighting      = game:GetService("Lighting")
+    local Workspace     = game:GetService("Workspace")
+    local LocalPlayer   = Players.LocalPlayer
+
+    local S = ClientCtx.S
+    local isAliveEpoch = ClientCtx.isAliveEpoch
+    local regConn = ClientCtx.regConn
+    local spawnLoop = ClientCtx.spawnLoop
+
+    -- ======================================================================
+    -- STATE
+    -- ======================================================================
+    if not S.universal then
+        S.universal = {
+            -- ESP
+            espEnabled       = false,
+            espBoxes         = false,
+            espNames         = true,
+            espHealth        = true,
+            espDistance       = true,
+            espHighlight     = true,
+            espHighlightColor = Color3.fromRGB(255, 0, 0),
+            espFillTransparency = 0.75,
+            espOutlineTransparency = 0,
+            espMaxDistance    = 2000,
+
+            -- Movement
+            speedEnabled     = false,
+            speedValue       = 16,
+            jumpEnabled      = false,
+            jumpValue        = 50,
+            flyEnabled       = false,
+            flySpeed         = 50,
+            noclipEnabled    = false,
+            infJumpEnabled   = false,
+            fullbrightEnabled = false,
+        }
+    end
+    local U = S.universal
+
+    -- ======================================================================
+    -- ESP SYSTEM
+    -- ======================================================================
+    local espObjects = {}
+
+    local function cleanupESP(player)
+        local obj = espObjects[player]
+        if obj then
+            if obj.highlight then pcall(game.Destroy, obj.highlight) end
+            if obj.billboard then pcall(game.Destroy, obj.billboard) end
+            espObjects[player] = nil
+        end
+    end
+
+    local function cleanupAllESP()
+        for plr, _ in pairs(espObjects) do
+            cleanupESP(plr)
+        end
+    end
+
+    local function createESP(player)
+        if player == LocalPlayer then return end
+        local char = player.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        local humanoid = char:FindFirstChildOfClass("Humanoid")
+
+        cleanupESP(player)
+        local obj = {}
+
+        if U.espHighlight then
+            local hl = Instance.new("Highlight")
+            hl.Name = "TitanusESP"
+            hl.Adornee = char
+            hl.FillColor = U.espHighlightColor
+            hl.OutlineColor = U.espHighlightColor
+            hl.FillTransparency = U.espFillTransparency
+            hl.OutlineTransparency = U.espOutlineTransparency
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.Parent = char
+            obj.highlight = hl
+        end
+
+        if U.espNames or U.espHealth or U.espDistance then
+            local bb = Instance.new("BillboardGui")
+            bb.Name = "TitanusESPInfo"
+            bb.Adornee = hrp
+            bb.Size = UDim2.fromOffset(200, 60)
+            bb.StudsOffset = Vector3.new(0, 3, 0)
+            bb.AlwaysOnTop = true
+            bb.LightInfluence = 0
+            bb.Parent = char
+
+            local nameLabel = Instance.new("TextLabel")
+            nameLabel.Name = "NameLabel"
+            nameLabel.Size = UDim2.new(1, 0, 0.33, 0)
+            nameLabel.Position = UDim2.new(0, 0, 0, 0)
+            nameLabel.BackgroundTransparency = 1
+            nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+            nameLabel.TextStrokeTransparency = 0.3
+            nameLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+            nameLabel.Font = Enum.Font.GothamBold
+            nameLabel.TextSize = 13
+            nameLabel.TextScaled = false
+            nameLabel.Text = player.DisplayName
+            nameLabel.Parent = bb
+
+            local healthLabel = Instance.new("TextLabel")
+            healthLabel.Name = "HealthLabel"
+            healthLabel.Size = UDim2.new(1, 0, 0.33, 0)
+            healthLabel.Position = UDim2.new(0, 0, 0.33, 0)
+            healthLabel.BackgroundTransparency = 1
+            healthLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
+            healthLabel.TextStrokeTransparency = 0.3
+            healthLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+            healthLabel.Font = Enum.Font.Gotham
+            healthLabel.TextSize = 12
+            healthLabel.TextScaled = false
+            healthLabel.Text = ""
+            healthLabel.Parent = bb
+
+            local distLabel = Instance.new("TextLabel")
+            distLabel.Name = "DistLabel"
+            distLabel.Size = UDim2.new(1, 0, 0.33, 0)
+            distLabel.Position = UDim2.new(0, 0, 0.66, 0)
+            distLabel.BackgroundTransparency = 1
+            distLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+            distLabel.TextStrokeTransparency = 0.3
+            distLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+            distLabel.Font = Enum.Font.Gotham
+            distLabel.TextSize = 11
+            distLabel.TextScaled = false
+            distLabel.Text = ""
+            distLabel.Parent = bb
+
+            obj.billboard = bb
+            obj.nameLabel = nameLabel
+            obj.healthLabel = healthLabel
+            obj.distLabel = distLabel
+            obj.humanoid = humanoid
+        end
+
+        espObjects[player] = obj
+    end
+
+    local function refreshAllESP()
+        cleanupAllESP()
+        if not U.espEnabled then return end
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and plr.Character then
+                createESP(plr)
+            end
+        end
+    end
+
+    local function updateESP()
+        if not U.espEnabled then return end
+        local myHRP = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if not myHRP then return end
+        local myPos = myHRP.Position
+
+        for plr, obj in pairs(espObjects) do
+            local char = plr.Character
+            if not char or not char:FindFirstChild("HumanoidRootPart") then
+                cleanupESP(plr)
+                continue
+            end
+            local hrp = char.HumanoidRootPart
+            local dist = (hrp.Position - myPos).Magnitude
+
+            if dist > U.espMaxDistance then
+                if obj.highlight then obj.highlight.Enabled = false end
+                if obj.billboard then obj.billboard.Enabled = false end
+                continue
+            else
+                if obj.highlight then obj.highlight.Enabled = true end
+                if obj.billboard then obj.billboard.Enabled = true end
+            end
+
+            if obj.healthLabel and obj.humanoid then
+                local hp = obj.humanoid.Health
+                local maxHp = obj.humanoid.MaxHealth
+                if U.espHealth and maxHp > 0 then
+                    local pct = math.floor((hp / maxHp) * 100)
+                    obj.healthLabel.Text = ("%d / %d (%d%%)"):format(math.floor(hp), math.floor(maxHp), pct)
+                    local r = math.clamp(1 - (hp / maxHp), 0, 1)
+                    local g = math.clamp(hp / maxHp, 0, 1)
+                    obj.healthLabel.TextColor3 = Color3.new(r, g, 0)
+                    obj.healthLabel.Visible = true
+                else
+                    obj.healthLabel.Visible = false
+                end
+            end
+
+            if obj.distLabel then
+                if U.espDistance then
+                    obj.distLabel.Text = ("[%.0f studs]"):format(dist)
+                    obj.distLabel.Visible = true
+                else
+                    obj.distLabel.Visible = false
+                end
+            end
+
+            if obj.nameLabel then
+                obj.nameLabel.Visible = U.espNames
+            end
+        end
+    end
+
+    -- ESP update loop
+    spawnLoop("UniversalESPUpdate", 0.1, function()
+        if not U.espEnabled then return end
+        updateESP()
+    end)
+
+    -- Player added/removed
+    regConn(Players.PlayerAdded:Connect(function(plr)
+        if not U.espEnabled then return end
+        regConn(plr.CharacterAdded:Connect(function()
+            task.wait(0.5)
+            if U.espEnabled and isAliveEpoch() then
+                createESP(plr)
+            end
+        end))
+    end))
+
+    regConn(Players.PlayerRemoving:Connect(function(plr)
+        cleanupESP(plr)
+    end))
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            regConn(plr.CharacterAdded:Connect(function()
+                task.wait(0.5)
+                if U.espEnabled and isAliveEpoch() then
+                    createESP(plr)
+                end
+            end))
+        end
+    end
+
+    ClientCtx.UniversalESP = {
+        refresh = refreshAllESP,
+        cleanup = cleanupAllESP,
+        update  = updateESP,
+        create  = createESP,
+        objects = espObjects,
+    }
+
+    -- ======================================================================
+    -- MOVEMENT HACKS
+    -- ======================================================================
+    local flyActive = false
+    local flyBody   = nil
+    local flyGyro   = nil
+
+    local function getHumanoid()
+        local char = LocalPlayer.Character
+        return char and char:FindFirstChildOfClass("Humanoid")
+    end
+
+    local function applySpeed()
+        local hum = getHumanoid()
+        if hum and U.speedEnabled then
+            hum.WalkSpeed = U.speedValue
+        end
+    end
+
+    local function resetSpeed()
+        local hum = getHumanoid()
+        if hum then
+            hum.WalkSpeed = 16
+        end
+    end
+
+    local function applyJump()
+        local hum = getHumanoid()
+        if hum and U.jumpEnabled then
+            hum.JumpPower = U.jumpValue
+            hum.UseJumpPower = true
+        end
+    end
+
+    local function resetJump()
+        local hum = getHumanoid()
+        if hum then
+            hum.JumpPower = 50
+        end
+    end
+
+    local function startFly()
+        if flyActive then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+
+        flyActive = true
+        local bv = Instance.new("BodyVelocity")
+        bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bv.Velocity = Vector3.zero
+        bv.Parent = hrp
+        flyBody = bv
+
+        local bg = Instance.new("BodyGyro")
+        bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        bg.P = 9000
+        bg.Parent = hrp
+        flyGyro = bg
+    end
+
+    local function stopFly()
+        flyActive = false
+        if flyBody then pcall(game.Destroy, flyBody); flyBody = nil end
+        if flyGyro then pcall(game.Destroy, flyGyro); flyGyro = nil end
+    end
+
+    local function updateFly()
+        if not flyActive or not flyBody or not flyGyro then return end
+        local cam = Workspace.CurrentCamera
+        if not cam then return end
+        local dir = Vector3.zero
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir = dir + cam.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir = dir - cam.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir = dir - cam.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir = dir + cam.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir = dir + Vector3.new(0, 1, 0) end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir = dir - Vector3.new(0, 1, 0) end
+
+        if dir.Magnitude > 0.01 then
+            flyBody.Velocity = dir.Unit * U.flySpeed
+        else
+            flyBody.Velocity = Vector3.zero
+        end
+        flyGyro.CFrame = cam.CFrame
+    end
+
+    regConn(RunService.RenderStepped:Connect(function()
+        if not isAliveEpoch() then return end
+        if U.flyEnabled and flyActive then
+            updateFly()
+        end
+    end))
+
+    -- Noclip
+    regConn(RunService.Stepped:Connect(function()
+        if not isAliveEpoch() then return end
+        if not U.noclipEnabled then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end))
+
+    -- Infinite Jump
+    regConn(UserInputService.JumpRequest:Connect(function()
+        if not isAliveEpoch() then return end
+        if not U.infJumpEnabled then return end
+        local hum = getHumanoid()
+        if hum then
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end))
+
+    -- Speed/Jump reapply on respawn
+    regConn(LocalPlayer.CharacterAdded:Connect(function(char)
+        task.wait(0.3)
+        if not isAliveEpoch() then return end
+        if U.speedEnabled then applySpeed() end
+        if U.jumpEnabled then applyJump() end
+        if U.flyEnabled then startFly() end
+    end))
+
+    -- Fullbright
+    local origAmbient = Lighting.Ambient
+    local origOutdoor = Lighting.OutdoorAmbient
+    local origBrightness = Lighting.Brightness
+    local origClock = Lighting.ClockTime
+
+    local function applyFullbright()
+        if U.fullbrightEnabled then
+            Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+            Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+            Lighting.Brightness = 2
+            Lighting.ClockTime = 14
+        end
+    end
+
+    local function resetFullbright()
+        Lighting.Ambient = origAmbient
+        Lighting.OutdoorAmbient = origOutdoor
+        Lighting.Brightness = origBrightness
+        Lighting.ClockTime = origClock
+    end
+
+    -- ======================================================================
+    -- EXPORTS
+    -- ======================================================================
+    ClientCtx.UniversalMovement = {
+        applySpeed     = applySpeed,
+        resetSpeed     = resetSpeed,
+        applyJump      = applyJump,
+        resetJump      = resetJump,
+        startFly       = startFly,
+        stopFly        = stopFly,
+        applyFullbright = applyFullbright,
+        resetFullbright = resetFullbright,
+    }
+
+    -- Cleanup registration
+    table.insert(ClientCtx.Cleanups, function()
+        cleanupAllESP()
+        stopFly()
+        resetSpeed()
+        resetJump()
+        resetFullbright()
+    end)
+
+end)() end
+
+-- ============================================================================
+-- TITANUS — 12 RIVALS (FPS by Nosniy Games)
+-- ============================================================================
+-- Aimbot, Silent Aim, No Recoil, FOV Circle, Hitbox Expand
+
+if not TitanusGame or not TitanusGame:IsGame("rivals") then return end
+
+do (function()
+    if not ClientCtx or ClientCtx.Unloaded then return end
+
+    local Players       = game:GetService("Players")
+    local RunService    = game:GetService("RunService")
+    local UserInputService = game:GetService("UserInputService")
+    local Workspace     = game:GetService("Workspace")
+    local Camera        = Workspace.CurrentCamera
+    local LocalPlayer   = Players.LocalPlayer
+
+    local S = ClientCtx.S
+    local isAliveEpoch = ClientCtx.isAliveEpoch
+    local regConn = ClientCtx.regConn
+    local spawnLoop = ClientCtx.spawnLoop
+
+    if not S.rivals then
+        S.rivals = {
+            -- Aimbot
+            aimbotEnabled    = false,
+            aimbotKey        = Enum.UserInputType.MouseButton2,
+            aimbotSmoothing  = 5,
+            aimbotFOV        = 120,
+            aimbotBone       = "Head",
+            aimbotTeamCheck  = true,
+
+            -- FOV Circle
+            fovCircleEnabled = false,
+            fovCircleColor   = Color3.fromRGB(255, 255, 255),
+            fovCircleRadius  = 120,
+
+            -- Hitbox Expand
+            hitboxEnabled    = false,
+            hitboxSize       = 10,
+
+            -- No Recoil (placeholder — needs game-specific hook)
+            noRecoilEnabled  = false,
+        }
+    end
+    local R = S.rivals
+
+    -- ======================================================================
+    -- AIMBOT
+    -- ======================================================================
+    local aimTarget = nil
+    local isAiming = false
+
+    local function isAlive(character)
+        if not character then return false end
+        local hum = character:FindFirstChildOfClass("Humanoid")
+        return hum and hum.Health > 0
+    end
+
+    local function getTeam(player)
+        return player.Team
+    end
+
+    local function isSameTeam(player)
+        if not R.aimbotTeamCheck then return false end
+        local myTeam = getTeam(LocalPlayer)
+        local theirTeam = getTeam(player)
+        if myTeam and theirTeam and myTeam == theirTeam then return true end
+        return false
+    end
+
+    local function getBonePart(character, boneName)
+        local part = character:FindFirstChild(boneName)
+        if part then return part end
+        if boneName == "Head" then
+            return character:FindFirstChild("Head")
+        end
+        return character:FindFirstChild("HumanoidRootPart")
+    end
+
+    local function worldToScreen(pos)
+        local cam = Workspace.CurrentCamera
+        if not cam then return nil, false end
+        local screenPos, onScreen = cam:WorldToViewportPoint(pos)
+        return Vector2.new(screenPos.X, screenPos.Y), onScreen
+    end
+
+    local function getClosestTarget()
+        local cam = Workspace.CurrentCamera
+        if not cam then return nil end
+        local screenCenter = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+        local bestTarget = nil
+        local bestDist = R.aimbotFOV
+
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr == LocalPlayer then continue end
+            if isSameTeam(plr) then continue end
+            if not isAlive(plr.Character) then continue end
+
+            local bone = getBonePart(plr.Character, R.aimbotBone)
+            if not bone then continue end
+
+            local screenPos, onScreen = worldToScreen(bone.Position)
+            if not onScreen or not screenPos then continue end
+
+            local dist = (screenPos - screenCenter).Magnitude
+            if dist < bestDist then
+                bestDist = dist
+                bestTarget = { player = plr, bone = bone }
+            end
+        end
+        return bestTarget
+    end
+
+    regConn(RunService.RenderStepped:Connect(function(dt)
+        if not isAliveEpoch() then return end
+        if not R.aimbotEnabled or not isAiming then return end
+
+        local target = getClosestTarget()
+        if not target or not target.bone then return end
+
+        local cam = Workspace.CurrentCamera
+        if not cam then return end
+
+        local targetPos = target.bone.Position
+        local currentCF = cam.CFrame
+        local targetCF = CFrame.lookAt(currentCF.Position, targetPos)
+
+        local smooth = math.clamp(R.aimbotSmoothing, 1, 20)
+        local lerpAlpha = math.clamp(1 / smooth, 0.05, 1)
+
+        cam.CFrame = currentCF:Lerp(targetCF, lerpAlpha)
+    end))
+
+    regConn(UserInputService.InputBegan:Connect(function(input, gpe)
+        if gpe then return end
+        if not isAliveEpoch() then return end
+        if input.UserInputType == R.aimbotKey or input.KeyCode == R.aimbotKey then
+            isAiming = true
+        end
+    end))
+
+    regConn(UserInputService.InputEnded:Connect(function(input, gpe)
+        if input.UserInputType == R.aimbotKey or input.KeyCode == R.aimbotKey then
+            isAiming = false
+        end
+    end))
+
+    -- ======================================================================
+    -- FOV CIRCLE (Drawing API)
+    -- ======================================================================
+    local fovCircle = nil
+    if typeof(Drawing) == "table" or type(Drawing) == "table" then
+        local ok, circle = pcall(function()
+            local c = Drawing.new("Circle")
+            c.Thickness = 1
+            c.NumSides = 64
+            c.Filled = false
+            c.Visible = false
+            c.Transparency = 0.7
+            return c
+        end)
+        if ok then fovCircle = circle end
+    end
+
+    if fovCircle then
+        regConn(RunService.RenderStepped:Connect(function()
+            if not isAliveEpoch() then
+                fovCircle.Visible = false
+                return
+            end
+            if R.fovCircleEnabled then
+                local cam = Workspace.CurrentCamera
+                fovCircle.Position = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+                fovCircle.Radius = R.fovCircleRadius
+                fovCircle.Color = R.fovCircleColor
+                fovCircle.Visible = true
+            else
+                fovCircle.Visible = false
+            end
+        end))
+
+        table.insert(ClientCtx.Cleanups, function()
+            if fovCircle then pcall(function() fovCircle:Remove() end) end
+        end)
+    end
+
+    -- ======================================================================
+    -- HITBOX EXPAND
+    -- ======================================================================
+    local originalSizes = {}
+
+    spawnLoop("RivalsHitbox", 0.5, function()
+        if not R.hitboxEnabled then
+            for part, origSize in pairs(originalSizes) do
+                if part and part.Parent then
+                    pcall(function() part.Size = origSize end)
+                end
+            end
+            originalSizes = {}
+            return
+        end
+
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr == LocalPlayer then continue end
+            if isSameTeam(plr) then continue end
+            local char = plr.Character
+            if not char then continue end
+            local head = char:FindFirstChild("Head")
+            if head and head:IsA("BasePart") then
+                if not originalSizes[head] then
+                    originalSizes[head] = head.Size
+                end
+                local sz = R.hitboxSize
+                pcall(function()
+                    head.Size = Vector3.new(sz, sz, sz)
+                    head.Transparency = 0.6
+                    head.CanCollide = false
+                end)
+            end
+        end
+    end)
+
+    -- ======================================================================
+    -- EXPORTS
+    -- ======================================================================
+    ClientCtx.Rivals = {
+        getClosestTarget = getClosestTarget,
+        state = R,
+    }
+
+    table.insert(ClientCtx.Cleanups, function()
+        isAiming = false
+        for part, origSize in pairs(originalSizes) do
+            if part and part.Parent then
+                pcall(function()
+                    part.Size = origSize
+                    part.Transparency = 0
+                end)
+            end
+        end
+    end)
+
+end)() end
+
+-- ============================================================================
+-- TITANUS — 13 DEATH BALL (deflection PvP by Small World Games)
+-- ============================================================================
+-- Auto Parry, Ball ESP, Auto Dodge, Speed Boost
+
+if not TitanusGame or not TitanusGame:IsGame("deathball") then return end
+
+do (function()
+    if not ClientCtx or ClientCtx.Unloaded then return end
+
+    local Players       = game:GetService("Players")
+    local RunService    = game:GetService("RunService")
+    local UserInputService = game:GetService("UserInputService")
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local Workspace     = game:GetService("Workspace")
+    local LocalPlayer   = Players.LocalPlayer
+    local VirtualInputManager = game:GetService("VirtualInputManager")
+
+    local S = ClientCtx.S
+    local isAliveEpoch = ClientCtx.isAliveEpoch
+    local regConn = ClientCtx.regConn
+    local spawnLoop = ClientCtx.spawnLoop
+
+    if not S.deathball then
+        S.deathball = {
+            autoParryEnabled   = false,
+            autoParryDistance   = 15,
+            autoParryTiming    = 0.2,
+            ballESPEnabled     = false,
+            ballESPColor       = Color3.fromRGB(255, 255, 0),
+            autoDodgeEnabled   = false,
+            autoDodgeDistance   = 20,
+        }
+    end
+    local DB = S.deathball
+
+    -- ======================================================================
+    -- BALL FINDER
+    -- ======================================================================
+    local function findBall()
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("BasePart") then
+                local name = obj.Name:lower()
+                if name:find("ball") or name:find("orb") or name:find("projectile") then
+                    if obj:FindFirstChildOfClass("BodyVelocity")
+                        or obj:FindFirstChildOfClass("BodyForce")
+                        or obj:FindFirstChildOfClass("LinearVelocity")
+                        or obj:GetAttribute("IsBall")
+                        or (obj.Parent and obj.Parent.Name:lower():find("ball")) then
+                        return obj
+                    end
+                end
+            end
+        end
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and obj.Name:lower():find("ball") then
+                return obj
+            end
+        end
+        return nil
+    end
+
+    -- ======================================================================
+    -- AUTO PARRY
+    -- ======================================================================
+    local lastParryTick = 0
+
+    local function tryParry()
+        local now = tick()
+        if now - lastParryTick < 0.3 then return end
+
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+
+        local ball = findBall()
+        if not ball then return end
+
+        local dist = (ball.Position - hrp.Position).Magnitude
+        if dist > DB.autoParryDistance then return end
+
+        local ballVel = ball.Velocity
+        if ballVel.Magnitude < 1 then return end
+
+        local toPlayer = (hrp.Position - ball.Position).Unit
+        local dot = ballVel.Unit:Dot(toPlayer)
+        if dot < 0.3 then return end
+
+        local timeToHit = dist / math.max(ballVel.Magnitude, 1)
+        if timeToHit > DB.autoParryTiming then return end
+
+        lastParryTick = now
+
+        local parryRemote = nil
+        for _, remote in ipairs(ReplicatedStorage:GetDescendants()) do
+            if remote:IsA("RemoteEvent") then
+                local rName = remote.Name:lower()
+                if rName:find("parry") or rName:find("deflect") or rName:find("block") or rName:find("swing") or rName:find("hit") then
+                    parryRemote = remote
+                    break
+                end
+            end
+        end
+
+        if parryRemote then
+            pcall(function() parryRemote:FireServer() end)
+        else
+            pcall(function()
+                VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+                task.delay(0.05, function()
+                    VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
+                end)
+            end)
+        end
+    end
+
+    regConn(RunService.Heartbeat:Connect(function()
+        if not isAliveEpoch() then return end
+        if DB.autoParryEnabled then
+            tryParry()
+        end
+    end))
+
+    -- ======================================================================
+    -- BALL ESP
+    -- ======================================================================
+    local ballHighlight = nil
+
+    spawnLoop("DeathBallESP", 0.2, function()
+        if not DB.ballESPEnabled then
+            if ballHighlight then
+                pcall(game.Destroy, ballHighlight)
+                ballHighlight = nil
+            end
+            return
+        end
+
+        local ball = findBall()
+        if ball then
+            if not ballHighlight or ballHighlight.Parent ~= ball then
+                if ballHighlight then pcall(game.Destroy, ballHighlight) end
+                local hl = Instance.new("Highlight")
+                hl.Name = "TitanusBallESP"
+                hl.Adornee = ball
+                hl.FillColor = DB.ballESPColor
+                hl.OutlineColor = DB.ballESPColor
+                hl.FillTransparency = 0.3
+                hl.OutlineTransparency = 0
+                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                hl.Parent = ball
+                ballHighlight = hl
+            end
+        else
+            if ballHighlight then
+                pcall(game.Destroy, ballHighlight)
+                ballHighlight = nil
+            end
+        end
+    end)
+
+    -- ======================================================================
+    -- AUTO DODGE
+    -- ======================================================================
+    local lastDodgeTick = 0
+
+    regConn(RunService.Heartbeat:Connect(function()
+        if not isAliveEpoch() then return end
+        if not DB.autoDodgeEnabled then return end
+
+        local now = tick()
+        if now - lastDodgeTick < 0.5 then return end
+
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then return end
+
+        local ball = findBall()
+        if not ball then return end
+
+        local dist = (ball.Position - hrp.Position).Magnitude
+        if dist > DB.autoDodgeDistance then return end
+
+        local ballVel = ball.Velocity
+        if ballVel.Magnitude < 5 then return end
+
+        local toPlayer = (hrp.Position - ball.Position).Unit
+        local dot = ballVel.Unit:Dot(toPlayer)
+        if dot < 0.5 then return end
+
+        lastDodgeTick = now
+        local dodge = hrp.CFrame.RightVector * 15
+        hrp.CFrame = hrp.CFrame + dodge
+    end)  )
+
+    -- ======================================================================
+    -- EXPORTS
+    -- ======================================================================
+    ClientCtx.DeathBall = {
+        findBall = findBall,
+        state = DB,
+    }
+
+    table.insert(ClientCtx.Cleanups, function()
+        if ballHighlight then pcall(game.Destroy, ballHighlight) end
+    end)
+
+end)() end
+
+-- ============================================================================
+-- TITANUS — 14 KNIFE DUELS
+-- ============================================================================
+-- Kill Aura, Auto Throw, Hitbox Expand, Knife ESP, Spin
+
+if not TitanusGame or not TitanusGame:IsGame("knife_duels") then return end
+
+do (function()
+    if not ClientCtx or ClientCtx.Unloaded then return end
+
+    local Players       = game:GetService("Players")
+    local RunService    = game:GetService("RunService")
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local Workspace     = game:GetService("Workspace")
+    local LocalPlayer   = Players.LocalPlayer
+
+    local S = ClientCtx.S
+    local isAliveEpoch = ClientCtx.isAliveEpoch
+    local regConn = ClientCtx.regConn
+    local spawnLoop = ClientCtx.spawnLoop
+
+    if not S.knife_duels then
+        S.knife_duels = {
+            killAuraEnabled   = false,
+            killAuraRange     = 15,
+            autoThrowEnabled  = false,
+            autoThrowRange    = 50,
+            hitboxEnabled     = false,
+            hitboxSize        = 8,
+            knifeESPEnabled   = false,
+            knifeESPColor     = Color3.fromRGB(255, 165, 0),
+            spinEnabled       = false,
+            spinSpeed         = 10,
+            autoCollectEnabled = false,
+            autoCollectRange  = 100,
+        }
+    end
+    local KD = S.knife_duels
+
+    -- ======================================================================
+    -- HELPERS
+    -- ======================================================================
+    local function isAlive(character)
+        if not character then return false end
+        local hum = character:FindFirstChildOfClass("Humanoid")
+        return hum and hum.Health > 0
+    end
+
+    local function getMyHRP()
+        local char = LocalPlayer.Character
+        return char and char:FindFirstChild("HumanoidRootPart")
+    end
+
+    -- ======================================================================
+    -- KILL AURA — fires attack remote on nearby enemies
+    -- ======================================================================
+    local attackRemote = nil
+
+    local function findAttackRemote()
+        if attackRemote and attackRemote.Parent then return attackRemote end
+        for _, remote in ipairs(ReplicatedStorage:GetDescendants()) do
+            if remote:IsA("RemoteEvent") then
+                local name = remote.Name:lower()
+                if name:find("attack") or name:find("slash") or name:find("stab") or name:find("hit") or name:find("damage") then
+                    attackRemote = remote
+                    return remote
+                end
+            end
+        end
+        return nil
+    end
+
+    spawnLoop("KnifeDuelsAura", 0.15, function()
+        if not KD.killAuraEnabled then return end
+        local hrp = getMyHRP()
+        if not hrp then return end
+
+        local remote = findAttackRemote()
+
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr == LocalPlayer then continue end
+            if not isAlive(plr.Character) then continue end
+            local enemyHRP = plr.Character:FindFirstChild("HumanoidRootPart")
+            if not enemyHRP then continue end
+
+            local dist = (enemyHRP.Position - hrp.Position).Magnitude
+            if dist > KD.killAuraRange then continue end
+
+            if remote then
+                pcall(function() remote:FireServer(plr.Character) end)
+            end
+        end
+    end)
+
+    -- ======================================================================
+    -- AUTO THROW — fires throw remote at nearest enemy
+    -- ======================================================================
+    local throwRemote = nil
+
+    local function findThrowRemote()
+        if throwRemote and throwRemote.Parent then return throwRemote end
+        for _, remote in ipairs(ReplicatedStorage:GetDescendants()) do
+            if remote:IsA("RemoteEvent") then
+                local name = remote.Name:lower()
+                if name:find("throw") or name:find("launch") or name:find("toss") then
+                    throwRemote = remote
+                    return remote
+                end
+            end
+        end
+        return nil
+    end
+
+    spawnLoop("KnifeDuelsThrow", 0.5, function()
+        if not KD.autoThrowEnabled then return end
+        local hrp = getMyHRP()
+        if not hrp then return end
+
+        local bestPlr, bestDist = nil, KD.autoThrowRange
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr == LocalPlayer then continue end
+            if not isAlive(plr.Character) then continue end
+            local enemyHRP = plr.Character:FindFirstChild("HumanoidRootPart")
+            if not enemyHRP then continue end
+            local dist = (enemyHRP.Position - hrp.Position).Magnitude
+            if dist < bestDist then
+                bestDist = dist
+                bestPlr = plr
+            end
+        end
+
+        if bestPlr then
+            local remote = findThrowRemote()
+            if remote then
+                local target = bestPlr.Character:FindFirstChild("HumanoidRootPart")
+                if target then
+                    pcall(function() remote:FireServer(target.Position) end)
+                end
+            end
+        end
+    end)
+
+    -- ======================================================================
+    -- HITBOX EXPAND
+    -- ======================================================================
+    local originalSizes = {}
+
+    spawnLoop("KnifeDuelsHitbox", 0.5, function()
+        if not KD.hitboxEnabled then
+            for part, origSize in pairs(originalSizes) do
+                if part and part.Parent then
+                    pcall(function() part.Size = origSize; part.Transparency = 0 end)
+                end
+            end
+            originalSizes = {}
+            return
+        end
+
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr == LocalPlayer then continue end
+            local char = plr.Character
+            if not char then continue end
+            for _, partName in ipairs({"Head", "UpperTorso", "LowerTorso", "Torso"}) do
+                local part = char:FindFirstChild(partName)
+                if part and part:IsA("BasePart") then
+                    if not originalSizes[part] then
+                        originalSizes[part] = part.Size
+                    end
+                    pcall(function()
+                        part.Size = Vector3.new(KD.hitboxSize, KD.hitboxSize, KD.hitboxSize)
+                        part.Transparency = 0.6
+                        part.CanCollide = false
+                    end)
+                end
+            end
+        end
+    end)
+
+    -- ======================================================================
+    -- KNIFE ESP — highlight dropped knives/collectibles
+    -- ======================================================================
+    local knifeHighlights = {}
+
+    spawnLoop("KnifeDuelsESP", 0.5, function()
+        for obj, hl in pairs(knifeHighlights) do
+            if not obj or not obj.Parent then
+                pcall(game.Destroy, hl)
+                knifeHighlights[obj] = nil
+            end
+        end
+
+        if not KD.knifeESPEnabled then
+            for obj, hl in pairs(knifeHighlights) do
+                pcall(game.Destroy, hl)
+            end
+            knifeHighlights = {}
+            return
+        end
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Tool") or (obj:IsA("BasePart") and obj.Name:lower():find("knife")) then
+                if not obj:IsDescendantOf(LocalPlayer.Character or game) then
+                    local isPlayerTool = false
+                    for _, plr in ipairs(Players:GetPlayers()) do
+                        if plr.Character and obj:IsDescendantOf(plr.Character) then
+                            isPlayerTool = true
+                            break
+                        end
+                    end
+                    if not isPlayerTool and not knifeHighlights[obj] then
+                        local hl = Instance.new("Highlight")
+                        hl.Name = "TitanusKnifeESP"
+                        hl.FillColor = KD.knifeESPColor
+                        hl.OutlineColor = KD.knifeESPColor
+                        hl.FillTransparency = 0.5
+                        hl.OutlineTransparency = 0
+                        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                        hl.Parent = obj
+                        knifeHighlights[obj] = hl
+                    end
+                end
+            end
+        end
+    end)
+
+    -- ======================================================================
+    -- SPIN
+    -- ======================================================================
+    regConn(RunService.RenderStepped:Connect(function(dt)
+        if not isAliveEpoch() then return end
+        if not KD.spinEnabled then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(KD.spinSpeed * dt * 60), 0)
+    end))
+
+    -- ======================================================================
+    -- AUTO COLLECT — teleport to nearby dropped knives
+    -- ======================================================================
+    spawnLoop("KnifeDuelsCollect", 1, function()
+        if not KD.autoCollectEnabled then return end
+        local hrp = getMyHRP()
+        if not hrp then return end
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if not (obj:IsA("Tool") or (obj:IsA("BasePart") and obj.Name:lower():find("knife"))) then continue end
+            local isPlayerTool = false
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr.Character and obj:IsDescendantOf(plr.Character) then
+                    isPlayerTool = true
+                    break
+                end
+            end
+            if isPlayerTool then continue end
+
+            local pos = obj:IsA("BasePart") and obj.Position or (obj:FindFirstChild("Handle") and obj.Handle.Position)
+            if not pos then continue end
+
+            local dist = (pos - hrp.Position).Magnitude
+            if dist < KD.autoCollectRange then
+                pcall(function()
+                    obj.Parent = LocalPlayer.Character or obj.Parent
+                end)
+            end
+        end
+    end)
+
+    -- ======================================================================
+    -- EXPORTS
+    -- ======================================================================
+    ClientCtx.KnifeDuels = {
+        state = KD,
+    }
+
+    table.insert(ClientCtx.Cleanups, function()
+        for part, origSize in pairs(originalSizes) do
+            if part and part.Parent then
+                pcall(function() part.Size = origSize; part.Transparency = 0 end)
+            end
+        end
+        for obj, hl in pairs(knifeHighlights) do
+            pcall(game.Destroy, hl)
+        end
+    end)
+
+end)() end
+
+-- ============================================================================
+-- TITANUS — 15 UI BUILDER (UNIVERSAL / NON-ELDFORGE GAMES)
+-- ============================================================================
+-- Creates the menu for Rivals, Death Ball, Knife Duels, and unknown games.
+-- Eldforge uses its own UI in 10_ui_builder.lua.
+
+if not TitanusGame or TitanusGame:IsGame("eldforge") then return end
+
+do
+    _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
+    if type(setthreadidentity) == "function" then
+        pcall(setthreadidentity, 8)
+    end
+    _G.__ClientUIErr = nil
+    local okUI, errUI = xpcall(function()
+    local Library     = ClientCtx.Library
+    local SaveManager = ClientCtx.SaveManager
+    local ThemeManager= ClientCtx.ThemeManager
+    local S           = ClientCtx.S
+    local isAliveEpoch= ClientCtx.isAliveEpoch
+    local notify      = ClientCtx.notify
+
+    local ui = {}
+    local isFreeEdition = (ClientCtx.AllowInstaKill == false) or (ClientCtx.Edition == "Free")
+    local editionBadge  = isFreeEdition and ("v" .. S.version .. " Free") or ("v" .. S.version)
+    local gameName = TitanusGame and TitanusGame.GameName or "Unknown"
+
+    local brandLogo = type(ClientCtx.resolveBrandLogo) == "function" and ClientCtx.resolveBrandLogo(false) or nil
+    local Window = Library:CreateWindow({
+        Title                  = "Titanus",
+        Icon                   = brandLogo,
+        IconSize               = brandLogo and UDim2.fromOffset(24, 24) or nil,
+        Version                = isFreeEdition and (gameName .. " Free") or gameName,
+        TabLayout              = "Side",
+        IconRail               = true,
+        ExpandIconRail         = false,
+        ModuleAccents          = true,
+        ShowProfile            = true,
+        Username               = true,
+        AdaptiveColumns        = true,
+        ScriptStatus           = true,
+        ScriptHeartbeatTimeout = 12,
+        GlobalSearch           = true,
+        Badge                  = editionBadge,
+        Footer                 = "",
+        FooterLeft             = isFreeEdition and ("Titanus · " .. gameName .. " Free") or ("Titanus · " .. gameName),
+        FooterRight            = editionBadge,
+        Size                   = UDim2.fromOffset(920, 560),
+        SideTabsWidth          = 160,
+        Center                 = true,
+        AutoShow               = true,
+        AlwaysOnTop            = true,
+        CornerRadius           = 12,
+        ToggleButtonIcon       = "flame",
+        Resizable              = true,
+        NotifySide             = "Right",
+        ToggleKeybind          = Enum.KeyCode.RightShift,
+        Animations             = {
+            ToggleWindow = true,
+            TabSwitch    = true,
+            Groupbox     = true,
+            Dropdown     = true,
+            KeyPicker    = true,
+            ScriptPulse  = true,
+        },
+    })
+    ClientCtx.Window = Window
+    Window:SetProfile({ Name = LocalPlayer.DisplayName, Game = gameName })
+    Window:SetScriptStatus("Idle", gameName)
+
+    -- ==================================================================
+    -- UNIVERSAL ESP TAB (all non-Eldforge games)
+    -- ==================================================================
+    local tabESP = Window:AddTab({ Name = "ESP", Icon = "eye", Description = "Player ESP & visuals" })
+    local grpESP = tabESP:AddLeftGroupbox("Player ESP")
+    local U = S.universal or {}
+
+    grpESP:AddToggle("espEnabled", {
+        Text = "Enable Player ESP",
+        Default = U.espEnabled or false,
+        Callback = function(v)
+            U.espEnabled = v
+            if ClientCtx.UniversalESP then
+                if v then ClientCtx.UniversalESP.refresh()
+                else ClientCtx.UniversalESP.cleanup() end
+            end
+        end,
+    })
+
+    grpESP:AddToggle("espHighlight", {
+        Text = "Highlight (Chams)",
+        Default = U.espHighlight ~= false,
+        Callback = function(v) U.espHighlight = v; if ClientCtx.UniversalESP then ClientCtx.UniversalESP.refresh() end end,
+    })
+
+    grpESP:AddToggle("espNames", {
+        Text = "Show Names",
+        Default = U.espNames ~= false,
+        Callback = function(v) U.espNames = v end,
+    })
+
+    grpESP:AddToggle("espHealth", {
+        Text = "Show Health",
+        Default = U.espHealth ~= false,
+        Callback = function(v) U.espHealth = v end,
+    })
+
+    grpESP:AddToggle("espDistance", {
+        Text = "Show Distance",
+        Default = U.espDistance ~= false,
+        Callback = function(v) U.espDistance = v end,
+    })
+
+    grpESP:AddSlider("espMaxDistance", {
+        Text = "Max Distance",
+        Default = U.espMaxDistance or 2000,
+        Min = 100, Max = 5000, Rounding = 0,
+        Callback = function(v) U.espMaxDistance = v end,
+    })
+
+    local grpESPColors = tabESP:AddRightGroupbox("ESP Colors")
+    grpESPColors:AddColorpicker("espHighlightColor", {
+        Title = "Highlight Color",
+        Default = U.espHighlightColor or Color3.fromRGB(255, 0, 0),
+        Callback = function(v) U.espHighlightColor = v; if ClientCtx.UniversalESP then ClientCtx.UniversalESP.refresh() end end,
+    })
+
+    grpESPColors:AddSlider("espFillTransparency", {
+        Text = "Fill Transparency",
+        Default = U.espFillTransparency or 0.75,
+        Min = 0, Max = 1, Rounding = 2,
+        Callback = function(v) U.espFillTransparency = v; if ClientCtx.UniversalESP then ClientCtx.UniversalESP.refresh() end end,
+    })
+
+    -- ==================================================================
+    -- MOVEMENT TAB
+    -- ==================================================================
+    local tabMove = Window:AddTab({ Name = "Movement", Icon = "zap", Description = "Speed, Jump, Fly & Noclip" })
+    local grpSpeed = tabMove:AddLeftGroupbox("Speed & Jump")
+
+    grpSpeed:AddToggle("speedEnabled", {
+        Text = "Speed Hack",
+        Default = U.speedEnabled or false,
+        Callback = function(v)
+            U.speedEnabled = v
+            if ClientCtx.UniversalMovement then
+                if v then ClientCtx.UniversalMovement.applySpeed()
+                else ClientCtx.UniversalMovement.resetSpeed() end
+            end
+        end,
+    })
+
+    grpSpeed:AddSlider("speedValue", {
+        Text = "Walk Speed",
+        Default = U.speedValue or 16,
+        Min = 16, Max = 200, Rounding = 0,
+        Callback = function(v)
+            U.speedValue = v
+            if U.speedEnabled and ClientCtx.UniversalMovement then
+                ClientCtx.UniversalMovement.applySpeed()
+            end
+        end,
+    })
+
+    grpSpeed:AddToggle("jumpEnabled", {
+        Text = "Jump Power",
+        Default = U.jumpEnabled or false,
+        Callback = function(v)
+            U.jumpEnabled = v
+            if ClientCtx.UniversalMovement then
+                if v then ClientCtx.UniversalMovement.applyJump()
+                else ClientCtx.UniversalMovement.resetJump() end
+            end
+        end,
+    })
+
+    grpSpeed:AddSlider("jumpValue", {
+        Text = "Jump Power",
+        Default = U.jumpValue or 50,
+        Min = 50, Max = 500, Rounding = 0,
+        Callback = function(v)
+            U.jumpValue = v
+            if U.jumpEnabled and ClientCtx.UniversalMovement then
+                ClientCtx.UniversalMovement.applyJump()
+            end
+        end,
+    })
+
+    grpSpeed:AddToggle("infJumpEnabled", {
+        Text = "Infinite Jump",
+        Default = U.infJumpEnabled or false,
+        Callback = function(v) U.infJumpEnabled = v end,
+    })
+
+    local grpFly = tabMove:AddRightGroupbox("Fly & Noclip")
+
+    grpFly:AddToggle("flyEnabled", {
+        Text = "Fly",
+        Default = U.flyEnabled or false,
+        Callback = function(v)
+            U.flyEnabled = v
+            if ClientCtx.UniversalMovement then
+                if v then ClientCtx.UniversalMovement.startFly()
+                else ClientCtx.UniversalMovement.stopFly() end
+            end
+        end,
+    })
+
+    grpFly:AddSlider("flySpeed", {
+        Text = "Fly Speed",
+        Default = U.flySpeed or 50,
+        Min = 10, Max = 300, Rounding = 0,
+        Callback = function(v) U.flySpeed = v end,
+    })
+
+    grpFly:AddToggle("noclipEnabled", {
+        Text = "Noclip",
+        Default = U.noclipEnabled or false,
+        Callback = function(v) U.noclipEnabled = v end,
+    })
+
+    grpFly:AddToggle("fullbrightEnabled", {
+        Text = "Fullbright",
+        Default = U.fullbrightEnabled or false,
+        Callback = function(v)
+            U.fullbrightEnabled = v
+            if ClientCtx.UniversalMovement then
+                if v then ClientCtx.UniversalMovement.applyFullbright()
+                else ClientCtx.UniversalMovement.resetFullbright() end
+            end
+        end,
+    })
+
+    -- ==================================================================
+    -- RIVALS TAB
+    -- ==================================================================
+    if TitanusGame:IsGame("rivals") and S.rivals then
+        local R = S.rivals
+        local tabAim = Window:AddTab({ Name = "Aimbot", Icon = "crosshair", Description = "Aim assist & hitbox" })
+        local grpAim = tabAim:AddLeftGroupbox("Aimbot")
+
+        grpAim:AddToggle("aimbotEnabled", {
+            Text = "Enable Aimbot",
+            Default = R.aimbotEnabled or false,
+            Callback = function(v) R.aimbotEnabled = v end,
+        })
+
+        grpAim:AddDropdown("aimbotBone", {
+            Text = "Target Bone",
+            Default = R.aimbotBone or "Head",
+            Values = { "Head", "HumanoidRootPart", "UpperTorso", "LowerTorso" },
+            Callback = function(v) R.aimbotBone = v end,
+        })
+
+        grpAim:AddSlider("aimbotFOV", {
+            Text = "Aim FOV",
+            Default = R.aimbotFOV or 120,
+            Min = 30, Max = 500, Rounding = 0,
+            Callback = function(v) R.aimbotFOV = v end,
+        })
+
+        grpAim:AddSlider("aimbotSmoothing", {
+            Text = "Smoothing (1=instant)",
+            Default = R.aimbotSmoothing or 5,
+            Min = 1, Max = 20, Rounding = 1,
+            Callback = function(v) R.aimbotSmoothing = v end,
+        })
+
+        grpAim:AddToggle("aimbotTeamCheck", {
+            Text = "Team Check",
+            Default = R.aimbotTeamCheck ~= false,
+            Callback = function(v) R.aimbotTeamCheck = v end,
+        })
+
+        local grpVisuals = tabAim:AddRightGroupbox("Visuals")
+
+        grpVisuals:AddToggle("fovCircleEnabled", {
+            Text = "Show FOV Circle",
+            Default = R.fovCircleEnabled or false,
+            Callback = function(v) R.fovCircleEnabled = v end,
+        })
+
+        grpVisuals:AddSlider("fovCircleRadius", {
+            Text = "Circle Radius",
+            Default = R.fovCircleRadius or 120,
+            Min = 30, Max = 500, Rounding = 0,
+            Callback = function(v) R.fovCircleRadius = v end,
+        })
+
+        grpVisuals:AddToggle("hitboxEnabled", {
+            Text = "Hitbox Expand",
+            Default = R.hitboxEnabled or false,
+            Callback = function(v) R.hitboxEnabled = v end,
+        })
+
+        grpVisuals:AddSlider("hitboxSize", {
+            Text = "Hitbox Size",
+            Default = R.hitboxSize or 10,
+            Min = 3, Max = 30, Rounding = 0,
+            Callback = function(v) R.hitboxSize = v end,
+        })
+    end
+
+    -- ==================================================================
+    -- DEATH BALL TAB
+    -- ==================================================================
+    if TitanusGame:IsGame("deathball") and S.deathball then
+        local DB = S.deathball
+        local tabDB = Window:AddTab({ Name = "Death Ball", Icon = "target", Description = "Auto Parry, Ball ESP & Dodge" })
+        local grpParry = tabDB:AddLeftGroupbox("Auto Parry")
+
+        grpParry:AddToggle("autoParryEnabled", {
+            Text = "Enable Auto Parry",
+            Default = DB.autoParryEnabled or false,
+            Callback = function(v) DB.autoParryEnabled = v end,
+        })
+
+        grpParry:AddSlider("autoParryDistance", {
+            Text = "Parry Distance",
+            Default = DB.autoParryDistance or 15,
+            Min = 5, Max = 50, Rounding = 0,
+            Callback = function(v) DB.autoParryDistance = v end,
+        })
+
+        grpParry:AddSlider("autoParryTiming", {
+            Text = "Parry Timing (sec)",
+            Default = DB.autoParryTiming or 0.2,
+            Min = 0.05, Max = 1, Rounding = 2,
+            Callback = function(v) DB.autoParryTiming = v end,
+        })
+
+        grpParry:AddToggle("autoDodgeEnabled", {
+            Text = "Auto Dodge",
+            Default = DB.autoDodgeEnabled or false,
+            Callback = function(v) DB.autoDodgeEnabled = v end,
+        })
+
+        grpParry:AddSlider("autoDodgeDistance", {
+            Text = "Dodge Distance",
+            Default = DB.autoDodgeDistance or 20,
+            Min = 5, Max = 50, Rounding = 0,
+            Callback = function(v) DB.autoDodgeDistance = v end,
+        })
+
+        local grpBall = tabDB:AddRightGroupbox("Ball ESP")
+
+        grpBall:AddToggle("ballESPEnabled", {
+            Text = "Ball ESP",
+            Default = DB.ballESPEnabled or false,
+            Callback = function(v) DB.ballESPEnabled = v end,
+        })
+
+        grpBall:AddColorpicker("ballESPColor", {
+            Title = "Ball Color",
+            Default = DB.ballESPColor or Color3.fromRGB(255, 255, 0),
+            Callback = function(v) DB.ballESPColor = v end,
+        })
+    end
+
+    -- ==================================================================
+    -- KNIFE DUELS TAB
+    -- ==================================================================
+    if TitanusGame:IsGame("knife_duels") and S.knife_duels then
+        local KD = S.knife_duels
+        local tabKD = Window:AddTab({ Name = "Knife Duels", Icon = "sword", Description = "Kill Aura, Throw & Hitbox" })
+        local grpAura = tabKD:AddLeftGroupbox("Combat")
+
+        grpAura:AddToggle("killAuraEnabled", {
+            Text = "Kill Aura",
+            Default = KD.killAuraEnabled or false,
+            Callback = function(v) KD.killAuraEnabled = v end,
+        })
+
+        grpAura:AddSlider("killAuraRange", {
+            Text = "Aura Range",
+            Default = KD.killAuraRange or 15,
+            Min = 5, Max = 50, Rounding = 0,
+            Callback = function(v) KD.killAuraRange = v end,
+        })
+
+        grpAura:AddToggle("autoThrowEnabled", {
+            Text = "Auto Throw",
+            Default = KD.autoThrowEnabled or false,
+            Callback = function(v) KD.autoThrowEnabled = v end,
+        })
+
+        grpAura:AddSlider("autoThrowRange", {
+            Text = "Throw Range",
+            Default = KD.autoThrowRange or 50,
+            Min = 10, Max = 200, Rounding = 0,
+            Callback = function(v) KD.autoThrowRange = v end,
+        })
+
+        grpAura:AddToggle("spinEnabled", {
+            Text = "Spin",
+            Default = KD.spinEnabled or false,
+            Callback = function(v) KD.spinEnabled = v end,
+        })
+
+        grpAura:AddSlider("spinSpeed", {
+            Text = "Spin Speed",
+            Default = KD.spinSpeed or 10,
+            Min = 1, Max = 50, Rounding = 0,
+            Callback = function(v) KD.spinSpeed = v end,
+        })
+
+        local grpUtil = tabKD:AddRightGroupbox("Utility")
+
+        grpUtil:AddToggle("hitboxEnabled", {
+            Text = "Hitbox Expand",
+            Default = KD.hitboxEnabled or false,
+            Callback = function(v) KD.hitboxEnabled = v end,
+        })
+
+        grpUtil:AddSlider("hitboxSize", {
+            Text = "Hitbox Size",
+            Default = KD.hitboxSize or 8,
+            Min = 3, Max = 25, Rounding = 0,
+            Callback = function(v) KD.hitboxSize = v end,
+        })
+
+        grpUtil:AddToggle("knifeESPEnabled", {
+            Text = "Knife ESP",
+            Default = KD.knifeESPEnabled or false,
+            Callback = function(v) KD.knifeESPEnabled = v end,
+        })
+
+        grpUtil:AddColorpicker("knifeESPColor", {
+            Title = "Knife ESP Color",
+            Default = KD.knifeESPColor or Color3.fromRGB(255, 165, 0),
+            Callback = function(v) KD.knifeESPColor = v end,
+        })
+
+        grpUtil:AddToggle("autoCollectEnabled", {
+            Text = "Auto Collect Knives",
+            Default = KD.autoCollectEnabled or false,
+            Callback = function(v) KD.autoCollectEnabled = v end,
+        })
+
+        grpUtil:AddSlider("autoCollectRange", {
+            Text = "Collect Range",
+            Default = KD.autoCollectRange or 100,
+            Min = 10, Max = 500, Rounding = 0,
+            Callback = function(v) KD.autoCollectRange = v end,
+        })
+    end
+
+    -- ==================================================================
+    -- SETTINGS TAB (always present)
+    -- ==================================================================
+    local tabSettings = Window:AddTab({ Name = "Settings", Icon = "settings", Description = "Interface, themes & saved profiles" })
+    local grpSettings = tabSettings:AddLeftGroupbox("Settings")
+
+    -- Theme Manager
+    if ThemeManager and type(ThemeManager.BuiltInThemes) == "table" then
+        ThemeManager.BuiltInThemes["Crimson Dark"] = {
+            1,1,1,0, 0.055,0.055,0.063,1, 0.067,0.067,0.075,1, 0.075,0.075,0.09,1,
+            0.09,0.09,0.11,1, 0.106,0.106,0.125,1, 0.835,0.141,0.141,1, 0.47,0.47,0.52,1,
+            0.3,0.3,0.35,1,
+        }
+        ThemeManager.BuiltInThemes["Violet Haze"] = {
+            1,1,1,0, 0.071,0.055,0.09,1, 0.082,0.063,0.102,1, 0.094,0.075,0.118,1,
+            0.106,0.09,0.133,1, 0.125,0.106,0.153,1, 0.588,0.306,0.886,1, 0.49,0.45,0.55,1,
+            0.33,0.29,0.38,1,
+        }
+        ThemeManager.BuiltInThemes["Ocean Deep"] = {
+            1,1,1,0, 0.039,0.055,0.071,1, 0.047,0.063,0.082,1, 0.055,0.075,0.098,1,
+            0.067,0.09,0.114,1, 0.082,0.106,0.133,1, 0.141,0.502,0.835,1, 0.42,0.47,0.52,1,
+            0.27,0.31,0.35,1,
+        }
+        ThemeManager.BuiltInThemes["Emerald Shadow"] = {
+            1,1,1,0, 0.039,0.063,0.047,1, 0.047,0.071,0.055,1, 0.055,0.082,0.063,1,
+            0.067,0.098,0.078,1, 0.082,0.118,0.094,1, 0.141,0.78,0.345,1, 0.42,0.52,0.45,1,
+            0.27,0.35,0.3,1,
+        }
+        ThemeManager.BuiltInThemes["Amber Forge"] = {
+            1,1,1,0, 0.071,0.059,0.039,1, 0.082,0.067,0.047,1, 0.098,0.078,0.055,1,
+            0.114,0.094,0.067,1, 0.133,0.11,0.082,1, 0.886,0.588,0.141,1, 0.52,0.49,0.42,1,
+            0.35,0.33,0.27,1,
+        }
+        ThemeManager.BuiltInThemes["Sakura"] = {
+            1,1,1,0, 0.075,0.055,0.067,1, 0.086,0.063,0.078,1, 0.098,0.075,0.09,1,
+            0.114,0.09,0.106,1, 0.133,0.106,0.122,1, 0.914,0.42,0.608,1, 0.52,0.45,0.49,1,
+            0.35,0.29,0.33,1,
+        }
+    end
+
+    if ThemeManager then
+        ThemeManager:SetLibrary(Library)
+        ThemeManager:SetFolder("Titanus")
+        ThemeManager:ApplyToTab(tabSettings)
+    end
+    if SaveManager then
+        SaveManager:SetLibrary(Library)
+        SaveManager:IgnoreThemeSettings()
+        SaveManager:SetFolder("Titanus/" .. (TitanusGame.GameShortName or "Unknown"))
+        SaveManager:BuildConfigSection(tabSettings)
+        SaveManager:LoadAutoloadConfig()
+    end
+
+    notify("Titanus", ("%s %s ready. Press RightShift to toggle the menu."):format(gameName, editionBadge), 4)
+    end, debug.traceback)
+    if not okUI then
+        _G.__ClientUIErr = tostring(errUI)
+        warn("[Titanus UI Error] " .. tostring(errUI))
     end
 end

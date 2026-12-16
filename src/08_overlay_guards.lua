@@ -1,6 +1,7 @@
 -- ============================================================================
 -- TITANUS — 08 CHARACTER STATE, RUNTIME GUARDS & OVERLAY
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD

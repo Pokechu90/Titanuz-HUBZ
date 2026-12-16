@@ -1,6 +1,7 @@
 -- ============================================================================
 -- TITANUS — 06 TASK RUNNER, BOARDS & GATHERING
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
     local S                  = ClientCtx.S
     local ELD                = ClientCtx.ELD

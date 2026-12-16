@@ -1,8 +1,9 @@
 -- ============================================================================
 -- TITANUS — 01 CORE STATE, LOADER, THEMES, GLIDE ENGINE & DATA
 -- ============================================================================
-if not ((tostring(game.GameId) == "9256885673") or (tostring(game.PlaceId) == "102667004801396")) then
-    warn(("[Titanus Eldforge] Unexpected GameId/PlaceId (%s / %s); proceeding cautiously."):format(tostring(game.GameId), tostring(game.PlaceId)))
+-- Game detection handled by 00_game_registry.lua → TitanusGame global
+if TitanusGame and not TitanusGame:IsGame("eldforge") and not TitanusGame.IsSupported then
+    warn(("[Titanus] Unknown game (PlaceId %s / GameId %s); universal features only."):format(tostring(game.PlaceId), tostring(game.GameId)))
 end
 
 -- Remove the previous standalone experiment before loading the new full hub.

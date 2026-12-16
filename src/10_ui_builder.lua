@@ -1,6 +1,7 @@
 -- ============================================================================
 -- TITANUS — 10 UI BUILDER (OBSIDIAN-PLATINUM MODULES & LEGACY CONFIG COMPATIBILITY)
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do
     _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
     if type(setthreadidentity) == "function" then

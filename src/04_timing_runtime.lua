@@ -1,5 +1,6 @@
 -- 04 TIMING RUNTIME, PROJECTILE TTC, 3D HITBOX ENGINE & LIVE NOTIFICATIONS
 -- Smart ping-compensated Auto Parry runtime for Eldforge.
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
 	local S, PE = ClientCtx.S, ClientCtx.PE
 	local isAliveEpoch, regConn, regCleanup, spawnLoop =

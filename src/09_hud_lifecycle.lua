@@ -1,6 +1,7 @@
 -- ============================================================================
 -- TITANUS — 09 SESSION, WEBHOOK, RADAR HUD & CLEANUP
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD

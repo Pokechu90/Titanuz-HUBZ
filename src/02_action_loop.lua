@@ -1,6 +1,7 @@
 -- ============================================================================
 -- TITANUS — 02 ACTION LOOP, TARGETING & SKILLS
 -- ============================================================================
+if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
