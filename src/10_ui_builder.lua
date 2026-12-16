@@ -1,8 +1,8 @@
 -- ============================================================================
 -- TITANUS — 10 UI BUILDER (OBSIDIAN-PLATINUM MODULES & LEGACY CONFIG COMPATIBILITY)
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
-do
+do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
     if type(setthreadidentity) == "function" then
         pcall(setthreadidentity, 8)
@@ -2103,4 +2103,4 @@ do
         _G.__ClientUIErr = tostring(errUI)
         warn("[Eldforge UI Error] " .. tostring(errUI))
     end
-end
+end)() end

@@ -1,7 +1,7 @@
 -- 03 ANIMATION CATALOG & TELEMETRY
 -- Structured event logging and JSON export helpers.
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 	local S = ClientCtx.S
 	local PE = {
 		animDb = {},

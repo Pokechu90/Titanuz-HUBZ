@@ -4,8 +4,8 @@
 -- Creates the menu for Rivals, Death Ball, Knife Duels, and unknown games.
 -- Eldforge uses its own UI in 10_ui_builder.lua.
 
+do (function()
 if not TitanusGame or TitanusGame:IsGame("eldforge") then return end
-
 do
     _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
     if type(setthreadidentity) == "function" then
@@ -505,3 +505,4 @@ do
         warn("[Titanus UI Error] " .. tostring(errUI))
     end
 end
+end)() end

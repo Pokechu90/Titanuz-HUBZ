@@ -3,9 +3,8 @@
 -- ============================================================================
 -- Auto Parry, Ball ESP, Auto Dodge, Speed Boost
 
-if not TitanusGame or not TitanusGame:IsGame("deathball") then return end
-
 do (function()
+    if not TitanusGame or not TitanusGame:IsGame("deathball") then return end
     if not ClientCtx or ClientCtx.Unloaded then return end
 
     local Players       = game:GetService("Players")

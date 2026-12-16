@@ -1,8 +1,8 @@
 -- ============================================================================
 -- TITANUS — 07 WORLD TASKS & NAVIGATION
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
-do
+do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -348,4 +348,4 @@ do
         notify("Safe Travel", "NPC not found nearby: " .. tostring(npcName) .. ".", 3)
         return false
     end
-end
+end)() end

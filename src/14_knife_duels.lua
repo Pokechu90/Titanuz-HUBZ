@@ -3,9 +3,8 @@
 -- ============================================================================
 -- Kill Aura, Auto Throw, Hitbox Expand, Knife ESP, Spin
 
-if not TitanusGame or not TitanusGame:IsGame("knife_duels") then return end
-
 do (function()
+    if not TitanusGame or not TitanusGame:IsGame("knife_duels") then return end
     if not ClientCtx or ClientCtx.Unloaded then return end
 
     local Players       = game:GetService("Players")

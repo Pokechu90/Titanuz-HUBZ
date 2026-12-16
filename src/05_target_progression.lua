@@ -1,8 +1,8 @@
 -- ============================================================================
 -- TITANUS — 05 TARGET TRACKING & PROGRESSION
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
-do
+do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S              = ClientCtx.S
     local isAliveEpoch   = ClientCtx.isAliveEpoch
     local regConn        = ClientCtx.regConn
@@ -812,4 +812,4 @@ do
         end
         task.wait(0.45)
     end)
-end
+end)() end

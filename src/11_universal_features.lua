@@ -4,9 +4,8 @@
 -- Player ESP, Speed, Jump, Fly, Noclip, Infinite Jump, Fullbright
 -- These run on any game, not just Eldforge.
 
-if TitanusGame and TitanusGame:IsGame("eldforge") then return end
-
 do (function()
+    if TitanusGame and TitanusGame:IsGame("eldforge") then return end
     if not ClientCtx or ClientCtx.Unloaded then return end
 
     local Players       = game:GetService("Players")

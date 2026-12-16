@@ -3085,8 +3085,8 @@ ClientCtx.triggerPrompt  = triggerPrompt
 -- ============================================================================
 -- TITANUS — 02 ACTION LOOP, TARGETING & SKILLS
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -6743,8 +6743,8 @@ end)() end
 
 -- 03 ANIMATION CATALOG & TELEMETRY
 -- Structured event logging and JSON export helpers.
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 	local S = ClientCtx.S
 	local PE = {
 		animDb = {},
@@ -8748,8 +8748,8 @@ end)() end
 
 -- 04 TIMING RUNTIME, PROJECTILE TTC, 3D HITBOX ENGINE & LIVE NOTIFICATIONS
 -- Smart ping-compensated Auto Parry runtime for Eldforge.
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 	local S, PE = ClientCtx.S, ClientCtx.PE
 	local isAliveEpoch, regConn, regCleanup, spawnLoop =
 		ClientCtx.isAliveEpoch, ClientCtx.regConn, ClientCtx.regCleanup, ClientCtx.spawnLoop
@@ -12342,8 +12342,8 @@ end)() end
 -- ============================================================================
 -- TITANUS — 05 TARGET TRACKING & PROGRESSION
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
-do
+do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S              = ClientCtx.S
     local isAliveEpoch   = ClientCtx.isAliveEpoch
     local regConn        = ClientCtx.regConn
@@ -13153,13 +13153,13 @@ do
         end
         task.wait(0.45)
     end)
-end
+end)() end
 
 -- ============================================================================
 -- TITANUS — 06 TASK RUNNER, BOARDS & GATHERING
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S                  = ClientCtx.S
     local ELD                = ClientCtx.ELD
     local isAliveEpoch       = ClientCtx.isAliveEpoch
@@ -19090,8 +19090,8 @@ end)() end
 -- ============================================================================
 -- TITANUS — 07 WORLD TASKS & NAVIGATION
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
-do
+do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -19437,13 +19437,13 @@ do
         notify("Safe Travel", "NPC not found nearby: " .. tostring(npcName) .. ".", 3)
         return false
     end
-end
+end)() end
 
 -- ============================================================================
 -- TITANUS — 08 CHARACTER STATE, RUNTIME GUARDS & OVERLAY
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
 do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -21700,8 +21700,8 @@ end)() end
 -- ============================================================================
 -- TITANUS — 09 SESSION, WEBHOOK, RADAR HUD & CLEANUP
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
-do
+do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
@@ -23096,7 +23096,7 @@ end
             ClientCtx.Unload({ fromLibrary = true })
         end
     end)
-end
+end)() end
 
 -- User-approved 256px UI copy; the original PNG remains in assets/titanus-logo.png.
 do
@@ -23240,8 +23240,8 @@ end
 -- ============================================================================
 -- TITANUS — 10 UI BUILDER (OBSIDIAN-PLATINUM MODULES & LEGACY CONFIG COMPATIBILITY)
 -- ============================================================================
-if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
-do
+do (function()
+    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
     if type(setthreadidentity) == "function" then
         pcall(setthreadidentity, 8)
@@ -25342,7 +25342,7 @@ do
         _G.__ClientUIErr = tostring(errUI)
         warn("[Eldforge UI Error] " .. tostring(errUI))
     end
-end
+end)() end
 
 -- ============================================================================
 -- TITANUS — 11 UNIVERSAL FEATURES (all games)
@@ -25350,9 +25350,8 @@ end
 -- Player ESP, Speed, Jump, Fly, Noclip, Infinite Jump, Fullbright
 -- These run on any game, not just Eldforge.
 
-if TitanusGame and TitanusGame:IsGame("eldforge") then return end
-
 do (function()
+    if TitanusGame and TitanusGame:IsGame("eldforge") then return end
     if not ClientCtx or ClientCtx.Unloaded then return end
 
     local Players       = game:GetService("Players")
@@ -25787,9 +25786,8 @@ end)() end
 -- ============================================================================
 -- Aimbot, Silent Aim, No Recoil, FOV Circle, Hitbox Expand
 
-if not TitanusGame or not TitanusGame:IsGame("rivals") then return end
-
 do (function()
+    if not TitanusGame or not TitanusGame:IsGame("rivals") then return end
     if not ClientCtx or ClientCtx.Unloaded then return end
 
     local Players       = game:GetService("Players")
@@ -26032,9 +26030,8 @@ end)() end
 -- ============================================================================
 -- Auto Parry, Ball ESP, Auto Dodge, Speed Boost
 
-if not TitanusGame or not TitanusGame:IsGame("deathball") then return end
-
 do (function()
+    if not TitanusGame or not TitanusGame:IsGame("deathball") then return end
     if not ClientCtx or ClientCtx.Unloaded then return end
 
     local Players       = game:GetService("Players")
@@ -26244,9 +26241,8 @@ end)() end
 -- ============================================================================
 -- Kill Aura, Auto Throw, Hitbox Expand, Knife ESP, Spin
 
-if not TitanusGame or not TitanusGame:IsGame("knife_duels") then return end
-
 do (function()
+    if not TitanusGame or not TitanusGame:IsGame("knife_duels") then return end
     if not ClientCtx or ClientCtx.Unloaded then return end
 
     local Players       = game:GetService("Players")
@@ -26534,8 +26530,8 @@ end)() end
 -- Creates the menu for Rivals, Death Ball, Knife Duels, and unknown games.
 -- Eldforge uses its own UI in 10_ui_builder.lua.
 
+do (function()
 if not TitanusGame or TitanusGame:IsGame("eldforge") then return end
-
 do
     _G.__ClientPreUIId = type(getthreadidentity) == "function" and getthreadidentity() or -1
     if type(setthreadidentity) == "function" then
@@ -27035,3 +27031,4 @@ do
         warn("[Titanus UI Error] " .. tostring(errUI))
     end
 end
+end)() end
