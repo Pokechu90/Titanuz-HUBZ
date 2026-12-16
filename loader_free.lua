@@ -1,16 +1,16 @@
--- Titanus Hub Unified Loader (Free Entry Point) — jnkie key gate + Lootlabs monetization
--- Premium key → premium script | Standard key → free script
+-- Titanus Hub Loader (Free Entry) — jnkie obfuscated delivery + key gate + Lootlabs
+-- Premium key → script 49842 | Standard key → script 50016
+-- Scripts served obfuscated by jnkie — nothing to steal
 local KEY_FILE = "titanus_hub_key.txt"
 local LOOTLABS = "https://lootdest.org/s?K1oZ0RMK"
 local DISCORD   = "https://discord.gg/egCZhYRfC"
-local PREMIUM_URL = "https://raw.githubusercontent.com/Pokechu90/Titanuz-HUBZ/refs/heads/main/main.lua"
-local FREE_URL    = "https://raw.githubusercontent.com/Pokechu90/Titanuz-HUBZ/refs/heads/main/main_free.lua"
+local PREMIUM_SCRIPT_ID = "49842"
+local FREE_SCRIPT_ID    = "50016"
 
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
 if not LP then Players:GetPropertyChangedSignal("LocalPlayer"):Wait(); LP = Players.LocalPlayer end
 
--- Load jnkie SDK
 local Junkie
 do
     local ok, err = pcall(function()
@@ -20,7 +20,6 @@ do
     if not ok then warn("[Titanus] Key system load failed: " .. tostring(err)) end
 end
 
--- Key helpers
 local function saveKey(k) pcall(function() if writefile then writefile(KEY_FILE, k) end end) end
 local function loadKey()
     local k; pcall(function() if isfile and isfile(KEY_FILE) then k = readfile(KEY_FILE) end end)
@@ -30,7 +29,7 @@ local function clearKey() pcall(function() if delfile then delfile(KEY_FILE) end
 
 local function checkKey(key)
     if not Junkie then return false, "Key system unavailable", false end
-    Junkie.script_id = "49842"
+    Junkie.script_id = PREMIUM_SCRIPT_ID
     local ok, res = pcall(function() return Junkie.check_key(key) end)
     if ok and type(res) == "table" and res.valid then
         return true, nil, (res.is_premium == true)
@@ -39,17 +38,11 @@ local function checkKey(key)
 end
 
 local function loadScript(isPremium)
-    local url = isPremium and PREMIUM_URL or FREE_URL
-    local tag = isPremium and "Premium" or "Free"
-    local nonce = tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
-    local source = game:HttpGet(url .. "?cache=" .. nonce)
-    assert(type(source) == "string" and source ~= "", "Titanus " .. tag .. " download returned no script")
-    local run, err = loadstring(source, "@Titanus/main" .. (isPremium and "" or "_free") .. ".lua")
-    assert(run, "Titanus " .. tag .. " compile failed: " .. tostring(err))
-    return run()
+    if not Junkie then error("[Titanus] Key system unavailable") end
+    Junkie.script_id = isPremium and PREMIUM_SCRIPT_ID or FREE_SCRIPT_ID
+    Junkie.load_script()
 end
 
--- Try saved key first
 local saved = loadKey()
 if saved then
     local valid, _, isPremium = checkKey(saved)
@@ -57,7 +50,6 @@ if saved then
     clearKey()
 end
 
--- Key Gate UI
 local gui = Instance.new("ScreenGui")
 gui.Name = "TitanusKeyGate"
 gui.ResetOnSpawn = false
