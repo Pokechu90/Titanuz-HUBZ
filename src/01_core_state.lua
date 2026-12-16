@@ -662,7 +662,8 @@ local S = {
         fpsBoost       = false,
     },
     ui = {
-        theme          = "Default",
+        theme          = "Crimson Dark",
+        tabLayout      = "Side",
         bgOpacity      = 0.08,
         notifySide     = "Right",
         safeGlide      = true,

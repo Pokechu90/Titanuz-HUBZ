@@ -40,11 +40,11 @@ do
     local Window = Library:CreateWindow({
         Title                  = "Titanus",
         Icon                   = brandLogo,
-        IconSize               = brandLogo and UDim2.fromOffset(22, 22) or nil,
+        IconSize               = brandLogo and UDim2.fromOffset(24, 24) or nil,
         Version                = isFreeEdition and "Eldforge Free" or "Eldforge",
-        TabLayout              = "Top",
+        TabLayout              = S.ui.tabLayout or "Side",
         IconRail               = true,
-        ExpandIconRail         = true,
+        ExpandIconRail         = false,
         ModuleAccents          = true,
         ShowProfile            = true,
         Username               = true,
@@ -54,24 +54,24 @@ do
         GlobalSearch           = true,
         Badge                  = editionBadge,
         Footer                 = "",
-        FooterLeft             = isFreeEdition and "Titanus · Eldforge Free" or "Titanus · Eldforge",
+        FooterLeft             = isFreeEdition and "Titanus · Free" or "Titanus · Premium",
         FooterRight            = editionBadge,
-        Size                   = UDim2.fromOffset(900, 520),
-        SideTabsWidth          = 180,
+        Size                   = UDim2.fromOffset(920, 560),
+        SideTabsWidth          = 160,
         Center                 = true,
         AutoShow               = true,
         AlwaysOnTop            = true,
-        CornerRadius           = 10,
-        ToggleButtonIcon       = "layout-grid",
+        CornerRadius           = 12,
+        ToggleButtonIcon       = "flame",
         Resizable              = true,
         NotifySide             = S.ui.notifySide or "Right",
         ToggleKeybind          = Enum.KeyCode.RightShift,
         Animations             = {
-            ToggleWindow = false,
-            TabSwitch    = false,
-            Groupbox     = false,
+            ToggleWindow = true,
+            TabSwitch    = true,
+            Groupbox     = true,
             Dropdown     = true,
-            KeyPicker    = false,
+            KeyPicker    = true,
             ScriptPulse  = true,
         },
     })
@@ -1640,8 +1640,11 @@ do
         local gbAccount = tabGeneral:AddGroupbox({ Side = "Right", Name = "Account & Engine", IconName = "activity", Description = "Privacy, keybinds & session telemetry" })
 
         gbUiCfg:AddDropdown("TabLayoutSelect", {
-            Text = "Navigation Layout", Default = "Top", Values = { "Top", "Side" },
-            Callback = function(v) Window:SetTabLayout(v) end,
+            Text = "Navigation Layout", Default = S.ui.tabLayout or "Side", Values = { "Top", "Side" },
+            Callback = function(v)
+                S.ui.tabLayout = v
+                Window:SetTabLayout(v)
+            end,
         })
         gbUiCfg:AddDropdown("NotifySide", {
             Text = "Notifications", Default = S.ui.notifySide or "Right", Values = { "Right", "Left" },
@@ -1655,10 +1658,45 @@ do
             Callback = function(v) Library:SetDPIScale(tonumber((v or "100"):match("%d+")) or 100) end,
         })
         gbUiCfg:AddSlider("CornerRadius", {
-            Text = "Corner Radius", Default = 10, Min = 0, Max = 20, Rounding = 0, Suffix = " px",
+            Text = "Corner Radius", Default = 12, Min = 0, Max = 24, Rounding = 0, Suffix = " px",
             Callback = function(v) Window:SetCornerRadius(v) end,
         })
+        gbUiCfg:AddDropdown("AccentQuickPick", {
+            Text = "Accent Preset", Default = "Crimson", Values = { "Crimson", "Violet", "Ocean", "Emerald", "Amber", "Sakura", "White" },
+            Tooltip = "Quick-swap the accent color without changing the full theme",
+            Callback = function(v)
+                local presets = {
+                    Crimson = Color3.fromRGB(196, 30, 30),
+                    Violet  = Color3.fromRGB(124, 58, 237),
+                    Ocean   = Color3.fromRGB(14, 165, 233),
+                    Emerald = Color3.fromRGB(34, 197, 94),
+                    Amber   = Color3.fromRGB(245, 158, 11),
+                    Sakura  = Color3.fromRGB(236, 72, 153),
+                    White   = Color3.fromRGB(220, 220, 230),
+                }
+                local c = presets[v]
+                if c and type(Library.UpdateSchemeColor) == "function" then
+                    Library:UpdateSchemeColor("AccentColor", c)
+                end
+            end,
+        })
         gbUiCfg:AddDivider("Window")
+        gbUiCfg:AddCheckbox("AnimationsEnabled", {
+            Text = "UI Animations", Default = true,
+            Tooltip = "Toggle smooth transitions on tab switches, groupboxes and dropdowns",
+            Callback = function(v)
+                pcall(function()
+                    Window:SetAnimations({
+                        ToggleWindow = v,
+                        TabSwitch    = v,
+                        Groupbox     = v,
+                        Dropdown     = v,
+                        KeyPicker    = v,
+                        ScriptPulse  = true,
+                    })
+                end)
+            end,
+        })
         gbUiCfg:AddCheckbox("KeybindMenuOpen", {
             Text = "Show Keybind List", Default = Library.KeybindFrame.Visible,
             Callback = function(v) Library.KeybindFrame.Visible = v end,
@@ -1677,7 +1715,7 @@ do
         gbAccount:AddDivider("Session")
         ui.lblAccount = gbAccount:AddLabel("Level: ? | Class: ? | Weapon: None", true)
         ui.lblStats   = gbAccount:AddLabel("Race: ? | SP: 0 | Ping: 0ms", true)
-        gbAccount:AddLabel(("Engine: %s · UI: BeverlyLIB"):format(tostring(ClientCtx.Edition or "Premium")), true)
+        gbAccount:AddLabel(("Engine: %s · UI: BeverlyLIB · Theme: Titanus"):format(tostring(ClientCtx.Edition or "Premium")), true)
         if isFreeEdition then
             gbAccount:AddLabel("Free Features: Auto Farm Mob · Auto Parry · Auto Chop · Auto Fish · Auto Guild Hunts (<= Promo 2) · Speed 25 st/s", true)
         end
@@ -1693,6 +1731,64 @@ do
         end })
     end
 
+    -- Register Titanus-exclusive theme presets before the addon picks them up.
+    if ThemeManager and type(ThemeManager.BuiltInThemes) == "table" then
+        ThemeManager.BuiltInThemes["Crimson Dark"] = {
+            BackgroundColor = Color3.fromRGB(12, 12, 18),
+            MainColor       = Color3.fromRGB(14, 14, 24),
+            SurfaceColor    = Color3.fromRGB(18, 18, 30),
+            AccentColor     = Color3.fromRGB(196, 30, 30),
+            OutlineColor    = Color3.fromRGB(26, 26, 40),
+            FontColor       = Color3.fromRGB(212, 212, 220),
+            MutedFontColor  = Color3.fromRGB(119, 119, 136),
+        }
+        ThemeManager.BuiltInThemes["Violet Haze"] = {
+            BackgroundColor = Color3.fromRGB(14, 10, 22),
+            MainColor       = Color3.fromRGB(18, 14, 28),
+            SurfaceColor    = Color3.fromRGB(24, 18, 36),
+            AccentColor     = Color3.fromRGB(124, 58, 237),
+            OutlineColor    = Color3.fromRGB(32, 24, 48),
+            FontColor       = Color3.fromRGB(210, 206, 224),
+            MutedFontColor  = Color3.fromRGB(120, 112, 140),
+        }
+        ThemeManager.BuiltInThemes["Ocean Deep"] = {
+            BackgroundColor = Color3.fromRGB(8, 14, 20),
+            MainColor       = Color3.fromRGB(10, 18, 28),
+            SurfaceColor    = Color3.fromRGB(14, 24, 36),
+            AccentColor     = Color3.fromRGB(14, 165, 233),
+            OutlineColor    = Color3.fromRGB(20, 32, 48),
+            FontColor       = Color3.fromRGB(206, 218, 230),
+            MutedFontColor  = Color3.fromRGB(100, 130, 155),
+        }
+        ThemeManager.BuiltInThemes["Emerald Shadow"] = {
+            BackgroundColor = Color3.fromRGB(8, 16, 12),
+            MainColor       = Color3.fromRGB(10, 20, 16),
+            SurfaceColor    = Color3.fromRGB(14, 28, 22),
+            AccentColor     = Color3.fromRGB(34, 197, 94),
+            OutlineColor    = Color3.fromRGB(20, 38, 28),
+            FontColor       = Color3.fromRGB(208, 224, 214),
+            MutedFontColor  = Color3.fromRGB(108, 136, 118),
+        }
+        ThemeManager.BuiltInThemes["Amber Forge"] = {
+            BackgroundColor = Color3.fromRGB(18, 14, 8),
+            MainColor       = Color3.fromRGB(22, 18, 10),
+            SurfaceColor    = Color3.fromRGB(30, 24, 14),
+            AccentColor     = Color3.fromRGB(245, 158, 11),
+            OutlineColor    = Color3.fromRGB(42, 34, 20),
+            FontColor       = Color3.fromRGB(228, 220, 204),
+            MutedFontColor  = Color3.fromRGB(148, 136, 108),
+        }
+        ThemeManager.BuiltInThemes["Sakura"] = {
+            BackgroundColor = Color3.fromRGB(18, 10, 14),
+            MainColor       = Color3.fromRGB(24, 14, 18),
+            SurfaceColor    = Color3.fromRGB(32, 18, 24),
+            AccentColor     = Color3.fromRGB(236, 72, 153),
+            OutlineColor    = Color3.fromRGB(44, 24, 34),
+            FontColor       = Color3.fromRGB(226, 210, 218),
+            MutedFontColor  = Color3.fromRGB(148, 118, 132),
+        }
+    end
+
     -- The addon owns theme colors; legacy profiles with ThemeSelect are migrated on load without polluting new configs.
     if ThemeManager then
         local requestedLegacyTheme = S.ui.theme
@@ -1700,9 +1796,9 @@ do
         ThemeManager:SetFolder("Titanus")
         local themeBox = ThemeManager:ApplyToTab(tabCfg, "palette")
         local legacyThemeAliases = {
-            ["Obsidian Rose"] = "Jester", ["Nordic Slate"] = "Nord",
-            ["Catppuccin Mocha"] = "Catppuccin", ["Midnight Espresso"] = "Gruvbox",
-            ["Deep Ocean"] = "Oceanic Next", ["Strawberry Milk"] = "Jester",
+            ["Obsidian Rose"] = "Crimson Dark", ["Nordic Slate"] = "Ocean Deep",
+            ["Catppuccin Mocha"] = "Catppuccin", ["Midnight Espresso"] = "Amber Forge",
+            ["Deep Ocean"] = "Ocean Deep", ["Strawberry Milk"] = "Sakura",
         }
         local themePicker = Library.Options and Library.Options.ThemeManager_ThemeList
         if themeBox and themePicker then
