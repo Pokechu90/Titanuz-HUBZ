@@ -312,10 +312,27 @@ if (Test-Path $UiPath) {
     $DepBoxCount = ([regex]::Matches($UiText, ':AddDependencyBox\(')).Count
 }
 
+# Verify standalone game scripts
+$GamesDir = Join-Path $Root "games"
+if (Test-Path $GamesDir) {
+    $GameFiles = Get-ChildItem -Path $GamesDir -Filter "*.lua"
+    foreach ($GF in $GameFiles) {
+        $GSrc = [System.IO.File]::ReadAllText($GF.FullName, $Utf8NoBom)
+        $GRes = [LuauBlockVerifier]::Check($GSrc)
+        if ($GRes -ne "OK") {
+            throw "Syntax/block error in games/$($GF.Name): $GRes"
+        }
+    }
+}
+
 if (-not $Quiet) {
     $TotalLines = ($Bundle -split "`n").Count
     $Kb = [Math]::Round($Bundle.Length / 1024.0, 1)
     $FreeKb = [Math]::Round($FreeBundle.Length / 1024.0, 1)
     Write-Host "[Titanus] Built main.lua (Premium): $TotalLines lines ($Kb KB) & main_free.lua (Free): $FreeKb KB | Block check: OK"
     Write-Host "[Titanus] UI metrics: $TabCount tabs | $ToggleCount toggles | $BindMultiCount multi-binds | $DepBoxCount dependency boxes"
+    if (Test-Path $GamesDir) {
+        $GameCount = $GameFiles.Count
+        Write-Host "[Titanus] Game scripts verified: $GameCount standalone scripts in games/"
+    }
 }

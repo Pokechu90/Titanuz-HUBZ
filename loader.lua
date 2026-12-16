@@ -64,8 +64,8 @@ bg.BackgroundTransparency = 0.4
 bg.BorderSizePixel = 0
 
 local card = Instance.new("Frame", bg)
-card.Size = UDim2.new(0, 380, 0, 320)
-card.Position = UDim2.new(0.5, -190, 0.5, -160)
+card.Size = UDim2.new(0, 380, 0, 380)
+card.Position = UDim2.new(0.5, -190, 0.5, -190)
 card.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
 card.BorderSizePixel = 0
 Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
@@ -73,27 +73,51 @@ local cardStroke = Instance.new("UIStroke", card)
 cardStroke.Color = Color3.fromRGB(180, 40, 40)
 cardStroke.Thickness = 2
 
+-- Logo image
+local LOGO_URL = "https://raw.githubusercontent.com/Pokechu90/Titanuz-HUBZ/refs/heads/main/assets/titanus-logo-ui.png"
+local logoImage = nil
+pcall(function()
+    local register = getcustomasset or getsynasset
+    if type(register) == "function" and type(writefile) == "function" then
+        local data = game:HttpGet(LOGO_URL .. "?v=loader")
+        if type(data) == "string" and #data > 100 and data:sub(1, 4) == "\137PNG" then
+            writefile("titanus-loader-logo.png", data)
+            logoImage = register("titanus-loader-logo.png")
+        end
+    end
+end)
+
+if logoImage then
+    local logo = Instance.new("ImageLabel", card)
+    logo.Size = UDim2.fromOffset(52, 52)
+    logo.Position = UDim2.new(0.5, -26, 0, 10)
+    logo.BackgroundTransparency = 1
+    logo.Image = logoImage
+    logo.ScaleType = Enum.ScaleType.Fit
+    Instance.new("UICorner", logo).CornerRadius = UDim.new(0, 10)
+end
+
 local title = Instance.new("TextLabel", card)
-title.Size = UDim2.new(1, 0, 0, 50)
-title.Position = UDim2.new(0, 0, 0, 10)
+title.Size = UDim2.new(1, 0, 0, 30)
+title.Position = UDim2.new(0, 0, 0, 65)
 title.BackgroundTransparency = 1
 title.Text = "TITANUS HUB"
 title.TextColor3 = Color3.fromRGB(220, 50, 50)
-title.TextSize = 28
+title.TextSize = 24
 title.Font = Enum.Font.GothamBold
 
 local sub = Instance.new("TextLabel", card)
-sub.Size = UDim2.new(1, -40, 0, 20)
-sub.Position = UDim2.new(0, 20, 0, 55)
+sub.Size = UDim2.new(1, -40, 0, 18)
+sub.Position = UDim2.new(0, 20, 0, 96)
 sub.BackgroundTransparency = 1
 sub.Text = "Enter your key to continue"
 sub.TextColor3 = Color3.fromRGB(160, 160, 170)
-sub.TextSize = 14
+sub.TextSize = 13
 sub.Font = Enum.Font.Gotham
 
 local inputBox = Instance.new("TextBox", card)
-inputBox.Size = UDim2.new(1, -40, 0, 38)
-inputBox.Position = UDim2.new(0, 20, 0, 90)
+inputBox.Size = UDim2.new(1, -40, 0, 36)
+inputBox.Position = UDim2.new(0, 20, 0, 120)
 inputBox.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
 inputBox.BorderSizePixel = 0
 inputBox.PlaceholderText = "Paste your key here..."
@@ -107,7 +131,7 @@ Instance.new("UICorner", inputBox).CornerRadius = UDim.new(0, 8)
 
 local status = Instance.new("TextLabel", card)
 status.Size = UDim2.new(1, -40, 0, 18)
-status.Position = UDim2.new(0, 20, 0, 132)
+status.Position = UDim2.new(0, 20, 0, 160)
 status.BackgroundTransparency = 1
 status.Text = ""
 status.TextColor3 = Color3.fromRGB(255, 80, 80)
@@ -130,9 +154,9 @@ local function makeBtn(name, text, yPos, color)
     return btn
 end
 
-local submitBtn = makeBtn("Submit", "Redeem Key", 158, Color3.fromRGB(180, 40, 40))
-local getKeyBtn = makeBtn("GetKey", "Get Free Key (Lootlabs)", 202, Color3.fromRGB(60, 60, 80))
-local discordBtn = makeBtn("Discord", "Join Discord", 246, Color3.fromRGB(88, 101, 242))
+local submitBtn = makeBtn("Submit", "Redeem Key", 186, Color3.fromRGB(180, 40, 40))
+local getKeyBtn = makeBtn("GetKey", "Get Free Key (Lootlabs)", 230, Color3.fromRGB(60, 60, 80))
+local discordBtn = makeBtn("Discord", "Join Discord", 274, Color3.fromRGB(88, 101, 242))
 
 local busy = false
 submitBtn.MouseButton1Click:Connect(function()

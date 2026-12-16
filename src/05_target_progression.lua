@@ -2,7 +2,6 @@
 -- TITANUS — 05 TARGET TRACKING & PROGRESSION
 -- ============================================================================
 do (function()
-    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S              = ClientCtx.S
     local isAliveEpoch   = ClientCtx.isAliveEpoch
     local regConn        = ClientCtx.regConn

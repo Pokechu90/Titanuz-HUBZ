@@ -1,11 +1,6 @@
 -- ============================================================================
 -- TITANUS — 01 CORE STATE, LOADER, THEMES, GLIDE ENGINE & DATA
 -- ============================================================================
--- Game detection handled by 00_game_registry.lua → TitanusGame global
-if TitanusGame and not TitanusGame:IsGame("eldforge") and not TitanusGame.IsSupported then
-    warn(("[Titanus] Unknown game (PlaceId %s / GameId %s); universal features only."):format(tostring(game.PlaceId), tostring(game.GameId)))
-end
-
 -- Remove the previous standalone experiment before loading the new full hub.
 do
     local e = type(getgenv)=="function" and getgenv() or _G

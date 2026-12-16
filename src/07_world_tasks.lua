@@ -2,7 +2,6 @@
 -- TITANUS — 07 WORLD TASKS & NAVIGATION
 -- ============================================================================
 do (function()
-    if TitanusGame and not TitanusGame:IsGame("eldforge") then return end
     local S              = ClientCtx.S
     local ELD            = ClientCtx.ELD
     local isAliveEpoch   = ClientCtx.isAliveEpoch
